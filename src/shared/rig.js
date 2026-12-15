@@ -58,6 +58,12 @@
     return p;
   }
 
+  /** Passende Objektivdrehung, wenn die Achse umgestellt wird (Kamera liegend/aufrecht). */
+  function lensesForAxis(model, axis) {
+    if (model === 'Insta360 X') return axis === 'vertical' ? [{ rot: 0, flip: false }, { rot: 180, flip: false }] : [{ rot: 0, flip: false }, { rot: 0, flip: false }];
+    return null;
+  }
+
   function normalize(p) {
     const b = baseProfile();
     const out = Object.assign(b, p || {});
@@ -200,5 +206,5 @@
     return JSON.stringify([p.axis, p.fov, p.blend, p.swap, p.heading, p.yaw, p.pitch, p.roll, p.lenses]);
   }
 
-  return { DEFAULTS, modelFrom, defaultProfile, normalize, stitchGraph, maskArgs, fisheyeMaskArgs, maskExpr, lensAngles, orientFilter, key, rotMatrix, toAngles, matMul };
+  return { DEFAULTS, modelFrom, defaultProfile, lensesForAxis, normalize, stitchGraph, maskArgs, fisheyeMaskArgs, maskExpr, lensAngles, orientFilter, key, rotMatrix, toAngles, matMul };
 });

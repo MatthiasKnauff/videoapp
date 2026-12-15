@@ -887,7 +887,13 @@
       else toast('Standbild fehlgeschlagen: ' + r.error.split('\n').slice(-1)[0], 6000);
     }, now ? 0 : 350);
   }
-  ['rigAxis', 'rigFov', 'rigBlend', 'rigHeading', 'rigSwap', 'rigRot0', 'rigRot1', 'rigFlip0', 'rigFlip1', 'rigYaw', 'rigPitch', 'rigRoll'].forEach((id) => {
+  $('rigAxis').addEventListener('change', () => {
+    const m = media(setUi.mediaId);
+    const l = m && Rig.lensesForAxis(m.info.model, $('rigAxis').value);
+    if (l) { setUi.rig.lenses = l; $('rigRot0').value = String(l[0].rot); $('rigRot1').value = String(l[1].rot); $('rigFlip0').checked = l[0].flip; $('rigFlip1').checked = l[1].flip; }
+    readRigFromUi(); fillSettings(); refreshStill(false);
+  });
+  ['rigFov', 'rigBlend', 'rigHeading', 'rigSwap', 'rigRot0', 'rigRot1', 'rigFlip0', 'rigFlip1', 'rigYaw', 'rigPitch', 'rigRoll'].forEach((id) => {
     $(id).addEventListener('input', () => { readRigFromUi(); fillSettings(); refreshStill(false); });
   });
   $('setColor').addEventListener('change', (e) => {
