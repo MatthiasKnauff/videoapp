@@ -356,8 +356,10 @@ async function sourceGraph(m, opts) {
     // DJI .LRF / Insta360 .lrv: beide Objektive nebeneinander, bereits normal gefärbt
     args.push(...seek(), '-i', info.lrf);
     filters.push(`[${idx}:v:0]split=2[${tag}l0][${tag}r0]`, `[${tag}l0]crop=iw/2:ih:0:0${lensScale}[${tag}l]`, `[${tag}r0]crop=iw/2:ih:iw/2:0${lensScale}[${tag}r]`);
-    inA = `${tag}l`;
-    inB = `${tag}r`;
+    // DJI .LRF: links = Spur 0. Insta360 .lrv: rechts = Spur 0 (an echter X-Aufnahme geprüft).
+    const instaLrvFile = /\.lrv$/i.test(info.lrf) && info.source === 'Insta360';
+    inA = instaLrvFile ? `${tag}r` : `${tag}l`;
+    inB = instaLrvFile ? `${tag}l` : `${tag}r`;
     used = 1;
     colorSrc = 'sdr';
   } else if (info.layout === 'tracks') {
