@@ -171,6 +171,20 @@ function instaPartner(file) {
   }
 }
 
+/** Insta360-Vorschaudatei: VID_…_00_NNN.insv → LRV_…_01_NNN.lrv (X4/X5) bzw. …_11_… (ältere). */
+function instaLrv(file) {
+  const m = path.basename(file).match(/^VID_(\d{8}_\d{6})_\d{2}_(\d+)\.insv$/i);
+  if (!m) return null;
+  const dir = path.dirname(file);
+  try {
+    const want = [`lrv_${m[1]}_01_${m[2]}.lrv`, `lrv_${m[1]}_11_${m[2]}.insv`, `lrv_${m[1]}_11_${m[2]}.lrv`];
+    const hit = fs.readdirSync(dir).find((n) => want.includes(n.toLowerCase()));
+    return hit ? path.join(dir, hit) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 async function ffprobeJson(file) {
   const r = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', file]);
   return JSON.parse(r.out);
@@ -238,7 +252,7 @@ async function probe(file) {
   const appleModel = fmtTags['com.apple.quicktime.model'] || '';
   const duration = parseFloat(v.duration || (data.format && data.format.duration) || '0');
   if (!duration) return { ok: false, error: 'Die Länge des Videos konnte nicht bestimmt werden.' };
-  const lrf = kind === 'dualfisheye' ? sibling(file, ['.lrf', '.lrv']) : null;
+  const lrf = kind === 'dualfisheye' ? (sibling(file, ['.lrf', '.lrv']) || instaLrv(file)) : null;
   return {
     ok: true,
     info: {

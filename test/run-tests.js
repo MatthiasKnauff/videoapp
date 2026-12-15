@@ -136,6 +136,7 @@ test('Kameramodell aus Tags', () => {
   assert.strictEqual(R.modelFrom('{}', 'CAM_0001.OSV'), 'DJI Osmo 360');
   assert.strictEqual(R.modelFrom('{}', 'VID_1.insv'), 'Insta360 X');
   assert.strictEqual(R.defaultProfile('DJI Avata 360').axis, 'vertical');
+  assert.strictEqual(R.defaultProfile('Insta360 X').lenses[1].rot, 180);
 });
 
 Promise.all(pending).then(() => console.log(`\n${n} Tests bestanden.`)).catch((e) => { console.error(e); process.exit(1); });

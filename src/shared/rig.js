@@ -27,7 +27,7 @@
   const DEFAULTS = {
     'DJI Avata 360': { axis: 'vertical', fov: 190, blend: 3, swap: false, heading: 0 },
     'DJI Osmo 360': { axis: 'horizontal', fov: 200, blend: 4, swap: true, heading: 0 },
-    'Insta360 X': { axis: 'horizontal', fov: 200, blend: 4, swap: false, heading: 0 },
+    'Insta360 X': { axis: 'vertical', fov: 200, blend: 4, swap: false, heading: 0, lenses: [{ rot: 0, flip: false }, { rot: 180, flip: false }] },
     'Unbekannt': { axis: 'horizontal', fov: 200, blend: 4, swap: false, heading: 0 }
   };
 
@@ -52,8 +52,9 @@
 
   function defaultProfile(model) {
     const p = baseProfile();
-    Object.assign(p, DEFAULTS[model] || DEFAULTS.Unbekannt);
-    p.lenses = [{ rot: 0, flip: false }, { rot: 0, flip: false }];
+    const d = DEFAULTS[model] || DEFAULTS.Unbekannt;
+    Object.assign(p, d);
+    p.lenses = (d.lenses || [{ rot: 0, flip: false }, { rot: 0, flip: false }]).map((l) => ({ ...l }));
     return p;
   }
 
