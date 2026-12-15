@@ -73,6 +73,7 @@
         <label>Schwenk <input type="range" id="rngYaw" min="-180" max="180" step="1"><output id="outYaw">0°</output></label>
         <label>Neigung <input type="range" id="rngPitch" min="-89" max="89" step="1"><output id="outPitch">0°</output></label>
         <label>Sichtfeld <input type="range" id="rngFov" min="30" max="140" step="1"><output id="outFov">90°</output></label>
+        <label title="Horizont gerade richten (Rollen)">Horizont <input type="range" id="rngRoll" min="-45" max="45" step="0.5"><output id="outRoll">0°</output></label>
         <button type="button" class="btn small" id="btnResetView">Zurücksetzen</button>
         <span class="view-target" id="viewTarget">Freie Ansicht</span>
       </div>
@@ -90,6 +91,11 @@
           </div>
         </div>
         <div class="cutter-info">
+          <div class="tl-modes" role="group" aria-label="Zeitleiste zeigt">
+            <button type="button" class="seg-btn" data-mode="datei" title="Nur die ausgewählte Aufnahme">Datei</button>
+            <button type="button" class="seg-btn" data-mode="alle" title="Alle Aufnahmen hintereinander">Alle</button>
+            <button type="button" class="seg-btn" data-mode="schnitt" title="Nur die ausgeschnittenen Clips am Stück">Schnitt</button>
+          </div>
           <span id="curName">–</span>
           <span class="zoom"><label for="rngZoom">Zoom</label> <input type="range" id="rngZoom" min="1" max="40" step="1" value="1"></span>
           <span id="curDur">–</span>
@@ -111,13 +117,14 @@
 
       <div class="export">
         <div class="export-title">Export</div>
-        <div class="export-note">Ein Video · alle Clips nacheinander · flach. 360°-Clips werden mit ihrer eigenen Blickrichtung umgerechnet.</div>
+        <div class="export-note">Ein Video · alle Clips nacheinander · flach. 360°-Clips werden mit ihrer eigenen Blickrichtung umgerechnet, alle Farbprofile auf ein gemeinsames Ziel gebracht.</div>
         <label>Format
           <select id="selFormat">
-            <option value="hevc-hdr">H.265 · 10 Bit · HDR wie Quelle</option>
+            <option value="hlg">H.265 · HDR (HLG) – wie iPhone</option>
+            <option value="pq">H.265 · HDR10 (PQ)</option>
             <option value="hevc-sdr">H.265 · SDR</option>
             <option value="h264-sdr">H.264 · SDR (läuft überall)</option>
-            <option value="dovi" disabled>Dolby Vision (folgt später, dovi_tool)</option>
+            <option value="dovi" disabled>Dolby Vision (folgt später)</option>
           </select>
         </label>
         <div class="export-warn" id="hdrWarn" hidden></div>
@@ -149,6 +156,88 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <div class="modal" id="settingsModal" hidden>
+    <div class="modal-card settings-card" role="dialog" aria-labelledby="setTitle">
+      <div class="set-head">
+        <h2 id="setTitle">Datei-Einstellungen</h2>
+        <span class="muted" id="setSub"></span>
+      </div>
+      <div class="set-body">
+        <section class="set-sec">
+          <h3>Farbprofil</h3>
+          <label>Aufgenommen mit
+            <select id="setColor">
+              <option value="auto">Automatisch</option>
+              <option value="sdr">Standard (SDR, Rec.709)</option>
+              <option value="hlg">HDR · HLG (z. B. iPhone)</option>
+              <option value="pq">HDR10 (PQ)</option>
+              <option value="dlogm">D-Log M (DJI)</option>
+              <option value="lut">Log mit eigener LUT-Datei …</option>
+            </select>
+          </label>
+          <div class="lut-row" id="lutRow" hidden>
+            <button type="button" class="btn small" id="btnLut">LUT wählen …</button>
+            <span class="muted" id="lutName">keine LUT gewählt</span>
+          </div>
+          <p class="hint" id="colorHint"></p>
+        </section>
+        <section class="set-sec" id="stitchSec" hidden>
+          <h3>Zusammensetzen (Stitching)</h3>
+          <div class="still-box">
+            <img id="stillImg" alt="Zusammengesetztes Standbild">
+            <div class="still-horizon" aria-hidden="true"></div>
+            <div class="still-busy" id="stillBusy">Bild wird berechnet …</div>
+          </div>
+          <div class="stitch-grid">
+            <label>Objektivachse
+              <select id="rigAxis">
+                <option value="horizontal">waagerecht (vorne/hinten)</option>
+                <option value="vertical">senkrecht (oben/unten)</option>
+              </select>
+            </label>
+            <label>Sichtfeld je Objektiv <output id="outRigFov"></output>
+              <input type="range" id="rigFov" min="170" max="240" step="0.5">
+            </label>
+            <label>Überblendung an der Naht <output id="outRigBlend"></output>
+              <input type="range" id="rigBlend" min="0.5" max="10" step="0.5">
+            </label>
+            <label>„Vorne“ drehen <output id="outRigHeading"></output>
+              <input type="range" id="rigHeading" min="-180" max="180" step="1">
+            </label>
+            <label class="check"><input type="checkbox" id="rigSwap"> Objektive tauschen</label>
+            <div class="lens-row">
+              <span>Objektiv 1</span>
+              <select id="rigRot0" aria-label="Drehung Objektiv 1"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
+              <label class="check"><input type="checkbox" id="rigFlip0"> spiegeln</label>
+            </div>
+            <div class="lens-row">
+              <span>Objektiv 2</span>
+              <select id="rigRot1" aria-label="Drehung Objektiv 2"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
+              <label class="check"><input type="checkbox" id="rigFlip1"> spiegeln</label>
+            </div>
+            <label>Feinkorrektur Objektiv 2 · Schwenk <output id="outRigYaw"></output>
+              <input type="range" id="rigYaw" min="-10" max="10" step="0.1">
+            </label>
+            <label>Feinkorrektur Objektiv 2 · Neigung <output id="outRigPitch"></output>
+              <input type="range" id="rigPitch" min="-10" max="10" step="0.1">
+            </label>
+            <label>Feinkorrektur Objektiv 2 · Rollen <output id="outRigRoll"></output>
+              <input type="range" id="rigRoll" min="-10" max="10" step="0.1">
+            </label>
+          </div>
+          <div class="stitch-actions">
+            <button type="button" class="btn small" id="btnRigDefault">Werkseinstellung</button>
+            <button type="button" class="btn small" id="btnRigSave">Als Standard für diese Kamera speichern</button>
+          </div>
+        </section>
+      </div>
+      <div class="set-foot">
+        <button type="button" class="btn" id="btnSetCancel">Abbrechen</button>
+        <button type="button" class="btn primary" id="btnSetApply">Übernehmen</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal" id="helpModal" hidden>
     <div class="modal-card" role="dialog" aria-label="Tastenkürzel">
       <h2>Tastenkürzel</h2>
@@ -167,6 +256,7 @@
   </div>
 </div>
 <script src="../shared/clips.js"></script>
+<script src="../shared/rig.js"></script>
 <script src="viewer360.js"></script>
 <script src="app.js"></script>
 </body>

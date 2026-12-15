@@ -1,6 +1,6 @@
 # Video-App – Klick-Schnitt für 360°- und flache Videos
 
-Version 0.1.0 (Basis) · Windows 64 Bit · Electron + FFmpeg
+Version 0.2.0 · Windows 64 Bit · Electron + FFmpeg
 
 ## Starten
 
@@ -27,9 +27,19 @@ Version 0.1.0 (Basis) · Windows 64 Bit · Electron + FFmpeg
   - Mit Nvidia-Karte wird über NVENC kodiert, sonst über den Prozessor.
 - **Projekt speichern/öffnen** (`.vaprojekt`), Rückgängig/Wiederholen, Tastenkürzel unter „Tasten“.
 
+## Neu in 0.2.0
+
+- **360°-Rohdateien direkt:** DJI `.osv` (Avata 360, Osmo 360) und Insta360 `.insv` (X4/X5 mit zwei Spuren, ältere Modelle mit `_00_`/`_10_`-Dateipaar) werden selbst zusammengesetzt (Stitching mit weicher Überblendung an der Naht). Als Vorschau dient die `.LRF`/`.lrv`-Datei, wenn sie daneben liegt.
+- **Stitching einstellen** (⚙ an der Datei): Objektivachse, Sichtfeld, Überblendung, Drehung/Spiegeln je Objektiv, Feinkorrektur, „Vorne“. Mit Live-Standbild. Einstellungen lassen sich als Standard je Kamera speichern.
+- **Farbe/HDR:** Farbprofil je Datei (automatisch, SDR, HLG, HDR10, D-Log M, Log mit eigener LUT). Bei DJI wird das Profil aus der `.SRT`-Datei erkannt. Export als HDR (HLG, wie iPhone), HDR10 oder SDR – alle Clips werden auf das gemeinsame Ziel umgerechnet (D-Log M mit der DJI-Kurve aus OpenOSV).
+- **iPhone-Videos** (HEVC/HLG, Hochformat, Dolby Vision 8.4) werden verarbeitet.
+- **Horizont** (Rollen) je Clip.
+- **Zeitleiste:** „Datei“, „Alle“ (alle Aufnahmen hintereinander) oder „Schnitt“ (nur die Clips).
+- FFmpeg 8.1 (stabile Version) statt Entwicklerversion; Statuszeile zeigt bei Problemen die genaue Fehlermeldung.
+
 ## Noch nicht enthalten
 
-- Direktes Einlesen der Rohdateien `.insv` (Insta360) und `.osv` (DJI) – bitte vorher in Insta360 Studio bzw. DJI Studio als 360°-MP4 exportieren.
+- Stabilisierung über die Kreiseldaten (FlowState-Ersatz); Horizontausgleich aus den DJI-Lagedaten.
 - Dolby-Vision-Export (geplant über dovi_tool).
 - Kameraschwenks innerhalb eines Clips (Keyframes), Reihenfolge der Clips per Ziehen ändern.
 
@@ -43,4 +53,4 @@ Version 0.1.0 (Basis) · Windows 64 Bit · Electron + FFmpeg
 Entwickeln: `npm install`, dann `npm start` (FFmpeg im PATH oder unter `vendor/ffmpeg`).
 Windows-Paket bauen: `node tools/pack-win.js <Ordner mit ffmpeg.exe/ffprobe.exe/DLLs>`.
 
-FFmpeg-Build: BtbN FFmpeg-Builds (win64, GPL, shared), Lizenz unter `resources\ffmpeg\FFmpeg-LIZENZ.txt`.
+FFmpeg-Build: BtbN FFmpeg-Builds n8.1 (win64, GPL, shared). D-Log-M-Kurven und Farbmatrizen: OpenOSV (Apache-2.0, © 2026 The OpenOSV Contributors), Lizenz unter `resources\ffmpeg\FFmpeg-LIZENZ.txt`.

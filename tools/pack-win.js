@@ -29,7 +29,7 @@ const ffDir = process.argv[2] || path.join(root, 'vendor', 'ffmpeg-win');
     name: 'Video-App',
     executableName: 'Video-App',
     appVersion: pkg.version,
-    ignore: [/^\/dist($|\/)/, /^\/vendor($|\/)/, /^\/tools($|\/)/, /^\/test($|\/)/, /\.zip$/]
+    ignore: [/^\/dist($|\/)/, /^\/vendor($|\/)/, /^\/vendor-ffmpeg($|\/)/, /^\/\.github($|\/)/, /^\/tools($|\/)/, /^\/test($|\/)/, /\.zip$/]
   });
   const target = path.join(appPath, 'resources', 'ffmpeg');
   fs.mkdirSync(target, { recursive: true });

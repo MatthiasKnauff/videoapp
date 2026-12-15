@@ -1,12 +1,15 @@
 'use strict';
 /*
- * Alles, was mit FFmpeg/FFprobe zu tun hat: Dateien prüfen, Proxys und
- * Filmstreifen erzeugen, Clips exportieren. Läuft im Hauptprozess.
+ * Alles, was mit FFmpeg/FFprobe zu tun hat: Dateien prüfen (auch die
+ * Rohformate .insv und .osv), Proxys und Filmstreifen erzeugen, Stitching,
+ * Farbumrechnung und Export. Läuft im Hauptprozess.
  */
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const Rig = require('../shared/rig');
+const Color = require('./color');
 
 const IS_WIN = process.platform === 'win32';
 const EXE = IS_WIN ? '.exe' : '';
@@ -28,7 +31,7 @@ function binary(name) {
   return name + EXE;
 }
 
-function run(bin, args, { onStderr, onProgress, duration, signal } = {}) {
+function run(bin, args, { onProgress, duration, signal } = {}) {
   return new Promise((resolve, reject) => {
     const p = spawn(binary(bin), args, { windowsHide: true });
     let err = '';
@@ -37,6 +40,7 @@ function run(bin, args, { onStderr, onProgress, duration, signal } = {}) {
     p.stdout.on('data', (d) => {
       const s = d.toString();
       out += s;
+      if (out.length > 4e6) out = out.slice(-2e6);
       if (onProgress && duration) {
         const m = s.match(/out_time_us=(\d+)/g);
         if (m) {
@@ -48,13 +52,12 @@ function run(bin, args, { onStderr, onProgress, duration, signal } = {}) {
     p.stderr.on('data', (d) => {
       err += d.toString();
       if (err.length > 200000) err = err.slice(-100000);
-      if (onStderr) onStderr(d.toString());
     });
     p.on('error', (e) => reject(new Error(`${bin} konnte nicht gestartet werden (${e.message}).`)));
     p.on('close', (code) => {
       if (signal && signal.cancelled) return reject(new Error('Abgebrochen'));
       if (code === 0) resolve({ out, err });
-      else reject(new Error(`${bin} ist fehlgeschlagen (Code ${code}):\n` + err.split('\n').slice(-12).join('\n')));
+      else reject(new Error(`${bin} ist fehlgeschlagen (Code ${code}):\n` + err.trim().split('\n').slice(-12).join('\n')));
     });
   });
 }
@@ -66,39 +69,53 @@ let encoderCache = null;
 /** Prüft durch einen echten Mini-Encode, ob die Nvidia-Encoder laufen. */
 async function detectEncoders() {
   if (encoderCache) return encoderCache;
-  const test = async (enc, extra = []) => {
+  const errors = {};
+  const test = async (name, enc, extra = []) => {
     try {
-      await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=256x256:d=0.2',
+      await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=320x240:d=0.2',
         ...extra, '-c:v', enc, '-frames:v', '3', '-f', 'null', '-']);
       return true;
-    } catch (_) {
+    } catch (e) {
+      errors[name] = e.message.split('\n').slice(-3).join(' ');
       return false;
     }
   };
-  const [hevcNv, h264Nv, hevcNv10] = await Promise.all([
-    test('hevc_nvenc'),
-    test('h264_nvenc'),
-    test('hevc_nvenc', ['-pix_fmt', 'p010le', '-profile:v', 'main10'])
-  ]);
   let version = '';
+  let versionError = '';
   try {
     const r = await run('ffmpeg', ['-hide_banner', '-version']);
     version = r.out.split('\n')[0];
   } catch (e) {
-    version = '';
+    versionError = e.message;
   }
-  encoderCache = { hevcNvenc: hevcNv, h264Nvenc: h264Nv, hevcNvenc10: hevcNv10, version, ffmpegFound: !!version };
+  const [hevcNv, h264Nv, hevcNv10] = version ? await Promise.all([
+    test('hevc', 'hevc_nvenc'),
+    test('h264', 'h264_nvenc'),
+    test('hevc10', 'hevc_nvenc', ['-pix_fmt', 'p010le', '-profile:v', 'main10'])
+  ]) : [false, false, false];
+  let probeOk = false;
+  try {
+    await run('ffprobe', ['-hide_banner', '-version']);
+    probeOk = true;
+  } catch (e) {
+    errors.ffprobe = e.message;
+  }
+  encoderCache = {
+    hevcNvenc: hevcNv, h264Nvenc: h264Nv, hevcNvenc10: hevcNv10,
+    version, ffmpegFound: !!version, ffprobeFound: probeOk, versionError, errors,
+    ffmpegPath: binary('ffmpeg')
+  };
   return encoderCache;
 }
 
 // ---------------------------------------------------------------- Prüfen
 
-const RAW_FORMATS = {
-  '.insv': 'Insta360-Rohdatei (.insv). Bitte zuerst in Insta360 Studio als 360°-MP4 exportieren.',
-  '.osv': 'DJI-360°-Rohdatei (.osv). Bitte zuerst in DJI Studio als 360°-MP4 exportieren.',
-  '.lrv': 'Insta360-Vorschaudatei (.lrv) – bitte die eigentliche Videodatei verwenden.',
-  '.lrf': 'DJI-Vorschaudatei (.lrf) – bitte die eigentliche Videodatei verwenden.'
+const PROXY_FILES = {
+  '.lrv': 'Insta360-Vorschaudatei (.lrv) – bitte die zugehörige .insv-Datei verwenden.',
+  '.lrf': 'DJI-Vorschaudatei (.lrf) – bitte die zugehörige Videodatei (.osv/.mp4) verwenden.'
 };
+const AUDIO_OK = /^(aac|alac|mp3|opus|vorbis|flac|ac3|eac3|pcm_.*)$/;
+const VIDEO_OK = /^(hevc|h264|prores|av1|vp9|mpeg4|dnxhd)$/;
 
 function parseRate(r) {
   if (!r || r === '0/0') return null;
@@ -106,115 +123,299 @@ function parseRate(r) {
   return d ? n / d : n;
 }
 
+/** Datei neben `file` mit anderer Endung suchen (Groß-/Kleinschreibung egal). */
+function sibling(file, exts) {
+  const dir = path.dirname(file);
+  const base = path.basename(file, path.extname(file)).toLowerCase();
+  let list = [];
+  try { list = fs.readdirSync(dir); } catch (_) { return null; }
+  for (const n of list) {
+    const e = path.extname(n).toLowerCase();
+    if (exts.includes(e) && path.basename(n, path.extname(n)).toLowerCase() === base) return path.join(dir, n);
+  }
+  return null;
+}
+
+/** DJI-Begleitdatei .SRT: Farbmodus der Aufnahme (D-Log M, HLG, normal). */
+function readSrtColor(file) {
+  const srt = sibling(file, ['.srt']);
+  if (!srt) return null;
+  try {
+    const fd = fs.openSync(srt, 'r');
+    const buf = Buffer.alloc(8192);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    fs.closeSync(fd);
+    const m = buf.slice(0, n).toString('utf8').match(/color_md:\s*([a-z_0-9]+)/i);
+    if (!m) return null;
+    const v = m[1].toLowerCase();
+    if (v.includes('dlog')) return 'dlogm';
+    if (v.includes('hlg')) return 'hlg';
+    return 'sdr';
+  } catch (_) {
+    return null;
+  }
+}
+
+/** Insta360 vor X4: zweites Objektiv als eigene Datei (_00_ ↔ _10_). */
+function instaPartner(file) {
+  const b = path.basename(file);
+  const m = b.match(/^(VID_\d{8}_\d{6})_(00|10)_(\d+)\.insv$/i);
+  if (!m) return null;
+  const other = `${m[1]}_${m[2] === '00' ? '10' : '00'}_${m[3]}`;
+  const dir = path.dirname(file);
+  try {
+    const hit = fs.readdirSync(dir).find((n) => n.toLowerCase() === (other + '.insv').toLowerCase());
+    return hit ? { path: path.join(dir, hit), isSecond: m[2] === '10' } : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function ffprobeJson(file) {
+  const r = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', file]);
+  return JSON.parse(r.out);
+}
+
 async function probe(file) {
   const ext = path.extname(file).toLowerCase();
-  if (RAW_FORMATS[ext]) return { ok: false, error: RAW_FORMATS[ext] };
+  if (PROXY_FILES[ext]) return { ok: false, error: PROXY_FILES[ext] };
   let data;
   try {
-    const r = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', file]);
-    data = JSON.parse(r.out);
+    data = await ffprobeJson(file);
   } catch (e) {
-    // Die echte Meldung von FFprobe mitgeben – sonst ist die Ursache nicht erkennbar.
     return { ok: false, error: 'Datei konnte nicht gelesen werden:\n' + e.message };
   }
-  const v = (data.streams || []).find((s) => s.codec_type === 'video' && !(s.disposition && s.disposition.attached_pic));
-  if (!v) return { ok: false, error: 'Keine Videospur gefunden.' };
-  const audio = (data.streams || []).find((s) => s.codec_type === 'audio');
+  const streams = data.streams || [];
+  const videos = streams.filter((s) => s.codec_type === 'video' && VIDEO_OK.test(s.codec_name || '') &&
+    !(s.disposition && s.disposition.attached_pic) && (s.width || 0) >= 320);
+  if (!videos.length) return { ok: false, error: 'Keine Videospur gefunden.' };
+  const v = videos[0];
+  const audios = streams.filter((s) => s.codec_type === 'audio');
+  const audioIdx = audios.findIndex((s) => AUDIO_OK.test(s.codec_name || ''));
+  const audio = audioIdx >= 0 ? audios[audioIdx] : null;
+  const fmtTags = (data.format && data.format.tags) || {};
+  const tagsText = JSON.stringify({ f: fmtTags, s: v.tags || {} });
   const side = (v.side_data_list || []).map((s) => (s.side_data_type || '').toLowerCase());
-  const spherical = side.some((s) => s.includes('spherical'));
-  // Gedrehte Aufnahmen (Hochformat) berücksichtigen
   const rot = (v.side_data_list || []).find((s) => typeof s.rotation === 'number');
   let w = v.width;
   let h = v.height;
   if (rot && Math.abs(rot.rotation) % 180 === 90) [w, h] = [h, w];
-  const ratio = w / h;
-  const is360 = spherical || Math.abs(ratio - 2) < 0.01;
+
+  // Art des Materials
+  let kind = 'flat';
+  let layout = null;
+  let partner = null;
+  const square = (s) => Math.abs(s.width - s.height) < 2;
+  if (videos.length >= 2 && square(videos[0]) && square(videos[1]) && videos[0].width === videos[1].width) {
+    kind = 'dualfisheye';
+    layout = 'tracks';
+  } else if (ext === '.insv' && square(v)) {
+    const p = instaPartner(file);
+    if (!p) return { ok: false, error: 'Zu dieser Insta360-Datei fehlt die Datei des zweiten Objektivs (…_00_… und …_10_… müssen im selben Ordner liegen).' };
+    if (p.isSecond) return { ok: false, skip: true, error: 'Zweites Objektiv – wird zusammen mit der …_00_…-Datei geladen.' };
+    kind = 'dualfisheye';
+    layout = 'pair';
+    partner = p.path;
+  } else if (ext === '.insv' && Math.abs(w / h - 2) < 0.01) {
+    kind = 'dualfisheye';
+    layout = 'sbs';
+  } else if (side.some((s) => s.includes('spherical')) || Math.abs(w / h - 2) < 0.01) {
+    kind = 'equirect';
+  }
+
   const trc = v.color_transfer || '';
-  const hdr = trc === 'arib-std-b67' ? 'HLG' : trc === 'smpte2084' ? 'PQ' : null;
+  let colorAuto = trc === 'arib-std-b67' ? 'hlg' : trc === 'smpte2084' ? 'pq' : 'sdr';
+  const srtColor = readSrtColor(file);
+  if (srtColor) colorAuto = srtColor;
   const dovi = side.some((s) => s.includes('dovi'));
-  const tags = JSON.stringify({ f: (data.format && data.format.tags) || {}, s: v.tags || {} }).toLowerCase();
+  const model = Rig.modelFrom(tagsText, path.basename(file));
+  const t = tagsText.toLowerCase();
   const base = path.basename(file).toLowerCase();
   let source = 'Unbekannt';
-  if (tags.includes('insta360') || /^(vid|lrv)_\d{8}_/.test(base) || base.includes('insta360')) source = 'Insta360';
-  else if (tags.includes('dji') || base.startsWith('dji_') || base.includes('dji')) source = 'DJI';
-  const duration = parseFloat((data.format && data.format.duration) || v.duration || '0');
+  if (/iphone|"apple"|com\.apple\.quicktime\.make":"apple/.test(t)) source = 'iPhone';
+  else if (t.includes('insta360') || ext === '.insv' || /^(vid|lrv)_\d{8}_/.test(base) || base.includes('insta360')) source = 'Insta360';
+  else if (t.includes('dji') || ext === '.osv' || base.startsWith('dji_') || base.startsWith('cam_')) source = 'DJI';
+  const appleModel = fmtTags['com.apple.quicktime.model'] || '';
+  const duration = parseFloat(v.duration || (data.format && data.format.duration) || '0');
   if (!duration) return { ok: false, error: 'Die Länge des Videos konnte nicht bestimmt werden.' };
+  const lrf = kind === 'dualfisheye' ? sibling(file, ['.lrf', '.lrv']) : null;
   return {
     ok: true,
     info: {
       duration,
-      width: w,
-      height: h,
+      width: kind === 'dualfisheye' ? (layout === 'sbs' ? w : v.width * 2) : w,
+      height: kind === 'dualfisheye' ? (layout === 'sbs' ? h : v.width) : h,
+      lensSize: kind === 'dualfisheye' ? (layout === 'sbs' ? h : v.width) : null,
       codec: v.codec_name,
       pixFmt: v.pix_fmt,
       bitDepth: /10|12/.test(v.pix_fmt || '') ? 10 : 8,
       fps: parseRate(v.avg_frame_rate) || parseRate(v.r_frame_rate) || 30,
-      is360,
-      spherical,
-      hdr,
+      kind,
+      layout,
+      partner,
+      lrf,
+      is360: kind !== 'flat',
+      colorAuto,
+      colorFromSrt: !!srtColor,
       dovi,
+      model: source === 'iPhone' ? (appleModel || 'iPhone') : model,
       source,
+      rotation: rot ? rot.rotation : 0,
       hasAudio: !!audio,
+      audioIndex: audioIdx,
       audioChannels: audio ? audio.channels : 0,
       size: parseInt((data.format && data.format.size) || '0', 10)
     }
   };
 }
 
-// ---------------------------------------------------------------- Proxys
+// ---------------------------------------------------------------- Bausteine
 
-function cacheKey(file) {
-  const st = fs.statSync(file);
-  return crypto.createHash('sha1').update(file + '|' + st.size + '|' + st.mtimeMs).digest('hex').slice(0, 16);
+/** Farbprofil der Quelle: Einstellung der Datei, sonst automatisch erkannt. */
+function srcColor(m) {
+  const c = m.color && m.color !== 'auto' ? m.color : m.info.colorAuto;
+  if (c === 'lut' && !m.lut) return 'sdr';
+  return c;
 }
 
-/** HDR → SDR (für Vorschau und SDR-Export). */
-function tonemapChain() {
-  return 'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p';
+function cacheKey(file, extra) {
+  const st = fs.statSync(file);
+  return crypto.createHash('sha1').update(file + '|' + st.size + '|' + st.mtimeMs + '|' + (extra || '')).digest('hex').slice(0, 16);
+}
+
+/** Masken-PNG (equirektangular) für ein Profil und eine Größe. */
+async function ensureMask(cacheDir, rig, w, h) {
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const k = crypto.createHash('sha1').update(Rig.key(rig) + '|' + w + 'x' + h).digest('hex').slice(0, 16);
+  const file = path.join(cacheDir, 'maske-' + k + '.png');
+  if (!fs.existsSync(file)) await run('ffmpeg', Rig.maskArgs(rig, w, h, file));
+  return file;
+}
+
+/** Masken-PNG im Fischaugen-Raum (hängt nur von Sichtfeld und Überblendung ab). */
+async function ensureFisheyeMask(cacheDir, rig) {
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const r = Rig.normalize(rig);
+  const file = path.join(cacheDir, `maske-fisheye-${r.fov}-${r.blend}.png`);
+  if (!fs.existsSync(file)) await run('ffmpeg', Rig.fisheyeMaskArgs(r, file));
+  return file;
 }
 
 /**
- * Kleine H.264-Arbeitskopie für flüssige Vorschau (Chromium spielt H.264
- * immer ab, HEVC 10 Bit nicht zuverlässig).
+ * Eingänge und Filter für ein Stück Video einer Datei.
+ * Liefert { args, filters, out } – `out` ist das Pad mit dem fertigen Bild
+ * (bei 360°-Material equirektangular, sonst das Original).
+ *   opts: { start, dur, useHw, index (erster Eingangsindex), tag, eqW, eqH, preview, cacheDir }
  */
-async function makeProxy(file, info, cacheDir, onProgress) {
+async function sourceGraph(m, opts) {
+  const { start, dur, useHw, tag, preview, cacheDir } = opts;
+  let idx = opts.index;
+  const args = [];
+  const filters = [];
+  const seek = () => {
+    const a = [];
+    if (start != null) a.push('-ss', start.toFixed(3));
+    if (dur != null) a.push('-t', dur.toFixed(3));
+    return a;
+  };
+  const hw = () => (useHw ? ['-hwaccel', 'auto'] : []);
+  const info = m.info;
+  let audioPad = null;
+
+  if (info.kind !== 'dualfisheye') {
+    args.push(...hw(), ...seek(), '-i', m.path);
+    if (info.hasAudio) audioPad = `${idx}:a:${info.audioIndex}`;
+    const out = `${tag}v`;
+    filters.push(`[${idx}:v:0]null[${out}]`);
+    return { args, filters, out, audioPad, inputs: 1, colorSrc: srcColor(m) };
+  }
+
+  // Zwei Fischaugen → equirektangular
+  const rig = Rig.normalize(m.rig || Rig.defaultProfile(info.model));
+  let inA;
+  let inB;
+  let used = 0;
+  let colorSrc = srcColor(m);
+  const useProxyFile = preview && info.lrf;
+  const lensScale = preview ? `,scale=1024:1024` : '';
+  if (useProxyFile) {
+    // DJI .LRF / Insta360 .lrv: beide Objektive nebeneinander, bereits normal gefärbt
+    args.push(...seek(), '-i', info.lrf);
+    filters.push(`[${idx}:v:0]split=2[${tag}l0][${tag}r0]`, `[${tag}l0]crop=iw/2:ih:0:0${lensScale}[${tag}l]`, `[${tag}r0]crop=iw/2:ih:iw/2:0${lensScale}[${tag}r]`);
+    inA = `${tag}l`;
+    inB = `${tag}r`;
+    used = 1;
+    colorSrc = 'sdr';
+  } else if (info.layout === 'tracks') {
+    args.push(...hw(), ...seek(), '-i', m.path);
+    filters.push(`[${idx}:v:0]null${lensScale}[${tag}l]`, `[${idx}:v:1]null${lensScale}[${tag}r]`);
+    inA = `${tag}l`;
+    inB = `${tag}r`;
+    used = 1;
+  } else if (info.layout === 'pair') {
+    args.push(...hw(), ...seek(), '-i', m.path, ...hw(), ...seek(), '-i', info.partner);
+    filters.push(`[${idx}:v:0]null${lensScale}[${tag}l]`, `[${idx + 1}:v:0]null${lensScale}[${tag}r]`);
+    inA = `${tag}l`;
+    inB = `${tag}r`;
+    used = 2;
+  } else {
+    args.push(...hw(), ...seek(), '-i', m.path);
+    filters.push(`[${idx}:v:0]split=2[${tag}l0][${tag}r0]`, `[${tag}l0]crop=iw/2:ih:0:0${lensScale}[${tag}l]`, `[${tag}r0]crop=iw/2:ih:iw/2:0${lensScale}[${tag}r]`);
+    inA = `${tag}l`;
+    inB = `${tag}r`;
+    used = 1;
+  }
+  if (info.hasAudio && !useProxyFile) audioPad = `${idx}:a:${info.audioIndex}`;
+  // Mit Blickrichtung (Export): jedes Objektiv direkt in den fertigen Ausschnitt,
+  // sonst (Vorschau/Standbild) ein equirektangulares Rundumbild.
+  const view = opts.view || null;
+  const mask = view ? await ensureFisheyeMask(cacheDir, rig) : await ensureMask(cacheDir, rig, opts.eqW, opts.eqH);
+  args.push('-loop', '1', '-t', (dur != null ? dur : info.duration).toFixed(3), '-i', mask);
+  const maskIdx = idx + used;
+  const out = `${tag}eq`;
+  filters.push(Rig.stitchGraph(rig, {
+    inA, inB, maskPad: `${maskIdx}:v`, out, tag: tag + 's', view,
+    w: view ? view.w : opts.eqW, h: view ? view.h : opts.eqH
+  }));
+  return { args, filters, out, audioPad, inputs: used + 1, colorSrc, flat: !!view };
+}
+
+// ---------------------------------------------------------------- Proxys
+
+/**
+ * Kleine H.264-Arbeitskopie für flüssige Vorschau. 360°-Rohmaterial wird
+ * dabei schon zusammengesetzt; die Vorschau zeigt also das echte Stitching.
+ */
+async function makeProxy(m, cacheDir, onProgress) {
   fs.mkdirSync(cacheDir, { recursive: true });
-  const key = cacheKey(file);
+  const info = m.info;
+  const settingsKey = JSON.stringify([info.kind, srcColor(m), m.lut || '', info.kind === 'dualfisheye' ? Rig.key(m.rig || Rig.defaultProfile(info.model)) : '', 'v3']);
+  const key = cacheKey(m.path, settingsKey);
   const out = path.join(cacheDir, key + '.mp4');
   const strip = path.join(cacheDir, key + '-strip.jpg');
   if (fs.existsSync(out) && fs.existsSync(strip)) return { proxy: out, strip, cached: true };
   const enc = await detectEncoders();
-  const scale = info.is360 ? 'scale=2048:1024' : 'scale=-2:720';
   const tmp = out + '.tmp.mp4';
-  const attempt = async (useHw, useTonemap) => {
-    // Erst verkleinern, dann Tonemapping – bei 8K-Material deutlich schneller.
-    const vf = [scale];
-    if (info.hdr && useTonemap) vf.push(tonemapChain());
-    vf.push('format=yuv420p');
+  const attempt = async (useHw) => {
+    const g = await sourceGraph(m, { start: null, dur: null, useHw, index: 0, tag: 'p', preview: true, cacheDir, eqW: 2048, eqH: 1024 });
+    const scale = info.kind === 'flat' ? 'scale=-2:720' : 'scale=2048:1024';
+    const color = Color.chain(g.colorSrc, 'sdr', { model: info.model, cacheDir, lutFile: m.lut });
+    const filters = g.filters.concat([`[${g.out}]${[scale].concat(color, ['format=yuv420p']).join(',')}[pv]`]);
     const venc = enc.h264Nvenc
       ? ['-c:v', 'h264_nvenc', '-preset', 'p3', '-cq', '28', '-g', '15']
       : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-g', '15'];
-    const args = ['-hide_banner', '-loglevel', 'error', '-y'];
-    if (useHw) args.push('-hwaccel', 'auto');
-    args.push('-i', file, '-vf', vf.join(','), ...venc, '-pix_fmt', 'yuv420p');
-    if (info.hasAudio) args.push('-c:a', 'aac', '-ac', '2', '-b:a', '128k');
+    const args = ['-hide_banner', '-loglevel', 'error', '-y', ...g.args, '-filter_complex', filters.join(';'), '-map', '[pv]'];
+    if (g.audioPad) args.push('-map', g.audioPad, '-c:a', 'aac', '-ac', '2', '-b:a', '128k');
     else args.push('-an');
-    args.push('-movflags', '+faststart', '-progress', 'pipe:1', tmp);
+    args.push(...venc, '-pix_fmt', 'yuv420p', '-shortest', '-movflags', '+faststart', '-progress', 'pipe:1', tmp);
     await run('ffmpeg', args, { onProgress, duration: info.duration });
   };
-  // Erst mit Hardware-Dekodierung und Tonemapping, sonst schrittweise einfacher.
-  const tries = [[true, true], [false, true], [false, false]];
-  let lastErr;
-  for (const [hw, tm] of tries) {
-    try {
-      await attempt(hw, tm);
-      lastErr = null;
-      break;
-    } catch (e) {
-      lastErr = e;
-    }
+  try {
+    await attempt(true);
+  } catch (e) {
+    // Hardware-Dekodierung kann bei manchen Dateien scheitern → ohne wiederholen.
+    await attempt(false);
   }
-  if (lastErr) throw lastErr;
   fs.renameSync(tmp, out);
   await makeStrip(out, info, strip);
   return { proxy: out, strip, cached: false };
@@ -224,9 +425,33 @@ async function makeProxy(file, info, cacheDir, onProgress) {
 async function makeStrip(proxy, info, out) {
   const n = 30;
   const fps = n / Math.max(info.duration, 0.1);
-  const tileW = info.is360 ? 192 : Math.round(96 * (info.width / info.height));
+  const tileW = info.is360 ? 192 : Math.round(96 * Math.min(3, info.width / info.height));
   await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', proxy,
     '-vf', `fps=${fps.toFixed(6)},scale=${tileW}:96,tile=${n}x1`, '-frames:v', '1', '-q:v', '4', out]);
+}
+
+/**
+ * Ein einzelnes zusammengesetztes Bild (für den Stitching-Dialog): immer aus
+ * dem Original, damit die Naht genau beurteilt werden kann.
+ */
+async function stitchStill(m, time, cacheDir) {
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const out = path.join(cacheDir, 'stitch-' + crypto.randomBytes(5).toString('hex') + '.jpg');
+  const g = await sourceGraph(m, {
+    start: Math.max(0, Math.min(time || 0, m.info.duration - 0.05)), dur: 0.1, useHw: false, index: 0, tag: 'x', preview: false, cacheDir, eqW: 2048, eqH: 1024
+  });
+  const color = Color.chain(g.colorSrc, 'sdr', { model: m.info.model, cacheDir, lutFile: m.lut });
+  const filters = g.filters.concat([`[${g.out}]${color.concat(['format=yuvj420p']).join(',')}[o]`]);
+  await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...g.args, '-filter_complex', filters.join(';'),
+    '-map', '[o]', '-frames:v', '1', '-q:v', '3', out]);
+  // alte Standbilder aufräumen
+  try {
+    for (const f of fs.readdirSync(cacheDir)) {
+      const p = path.join(cacheDir, f);
+      if (f.startsWith('stitch-') && p !== out && Date.now() - fs.statSync(p).mtimeMs > 60000) fs.unlinkSync(p);
+    }
+  } catch (_) { /* egal */ }
+  return out;
 }
 
 // ---------------------------------------------------------------- Export
@@ -236,80 +461,103 @@ function vfovFor(hfov, w, h) {
   return (2 * Math.atan(Math.tan(r / 2) * (h / w)) * 180) / Math.PI;
 }
 
+/** Größe des equirektangularen Zwischenbilds beim Export. */
+function exportEqSize(info) {
+  const lens = info.lensSize || 2048;
+  const w = Math.min(7680, Math.max(2048, Math.round((lens * 2) / 16) * 16));
+  return { w, h: w / 2 };
+}
+
 /**
  * Baut die FFmpeg-Argumente für den Export: alle Clips nacheinander in
- * ein flaches Video, 360°-Clips mit ihrer eigenen Blickrichtung.
+ * ein flaches Video, 360°-Clips mit ihrer eigenen Blickrichtung, alle
+ * Farbprofile umgerechnet ins Ziel (HLG, PQ oder SDR).
  */
-function buildExportArgs(job, enc, { useHw = true } = {}) {
-  const { clips, media, output, width, height, codec, mode, quality } = job;
+async function buildExportArgs(job, enc, { useHw = true, cacheDir } = {}) {
+  const { clips, media, output, width, height, codec, quality } = job;
+  const target = job.target || 'sdr';
   const byId = {};
   media.forEach((m) => { byId[m.id] = m; });
   const fps = job.fps || byId[clips[0].mediaId].info.fps || 30;
-  const hdrOut = mode === 'hdr';
-  const transfer = job.transfer || 'arib-std-b67';
   const args = ['-hide_banner', '-loglevel', 'error', '-y'];
   const filters = [];
-  clips.forEach((c, i) => {
+  let index = 0;
+  for (let i = 0; i < clips.length; i++) {
+    const c = clips[i];
     const m = byId[c.mediaId];
     const dur = c.b - c.a;
-    if (useHw) args.push('-hwaccel', 'auto');
-    args.push('-ss', c.a.toFixed(3), '-t', dur.toFixed(3), '-i', m.path);
+    const hf = c.fov || 90;
+    const view = m.info.kind === 'dualfisheye'
+      ? { yaw: c.yaw || 0, pitch: c.pitch || 0, roll: c.roll || 0, hfov: hf, vfov: vfovFor(hf, width, height), w: width, h: height }
+      : null;
+    const g = await sourceGraph(m, { start: c.a, dur, useHw, index, tag: 'c' + i, preview: false, cacheDir, view });
+    args.push(...g.args);
+    index += g.inputs;
+    filters.push(...g.filters);
     const v = [];
-    if (m.info.is360) {
-      const hf = c.fov || 90;
-      v.push(`v360=input=e:output=flat:yaw=${(c.yaw || 0).toFixed(2)}:pitch=${(c.pitch || 0).toFixed(2)}:roll=0` +
+    if (g.flat) {
+      v.push('null');
+    } else if (m.info.is360) {
+      v.push(`v360=input=e:output=flat:yaw=${(c.yaw || 0).toFixed(2)}:pitch=${(c.pitch || 0).toFixed(2)}:roll=${(c.roll || 0).toFixed(2)}` +
         `:h_fov=${hf.toFixed(2)}:v_fov=${vfovFor(hf, width, height).toFixed(2)}:w=${width}:h=${height}:interp=lanczos`);
     } else {
       v.push(`scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=lanczos`,
         `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`);
     }
-    if (!hdrOut && m.info.hdr) v.push(tonemapChain());
-    v.push('setsar=1', `fps=${fps}`, `format=${hdrOut ? 'yuv420p10le' : 'yuv420p'}`);
-    filters.push(`[${i}:v]${v.join(',')}[v${i}]`);
-    if (m.info.hasAudio) {
-      const pan = m.info.audioChannels > 2 ? 'pan=stereo|c0=c0|c1=c0,' : '';
-      filters.push(`[${i}:a]${pan}aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=duration=${dur.toFixed(3)}[a${i}]`);
+    v.push(...Color.chain(g.colorSrc, target, { model: m.info.model, cacheDir, lutFile: m.lut }));
+    v.push('setsar=1', `fps=${fps}`);
+    filters.push(`[${g.out}]${v.join(',')}[v${i}]`);
+    if (g.audioPad) {
+      const pan = m.info.audioChannels > 2 ? 'pan=stereo|c0=c0|c1=c1,' : '';
+      filters.push(`[${g.audioPad}]${pan}aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${dur.toFixed(3)}[a${i}]`);
     } else {
       filters.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${dur.toFixed(3)}[a${i}]`);
     }
-  });
+  }
   const pads = clips.map((_, i) => `[v${i}][a${i}]`).join('');
   filters.push(`${pads}concat=n=${clips.length}:v=1:a=1[outv][outa]`);
   args.push('-filter_complex', filters.join(';'), '-map', '[outv]', '-map', '[outa]');
 
   const q = quality === 'hoch' ? 0 : 1;
+  const hdr = target !== 'sdr';
   if (codec === 'h264') {
     if (enc.h264Nvenc) args.push('-c:v', 'h264_nvenc', '-preset', 'p5', '-rc', 'vbr', '-cq', String([19, 23][q]), '-b:v', '0');
     else args.push('-c:v', 'libx264', '-preset', 'medium', '-crf', String([18, 22][q]));
     args.push('-pix_fmt', 'yuv420p');
   } else {
-    if (hdrOut ? enc.hevcNvenc10 : enc.hevcNvenc) {
+    if (hdr ? enc.hevcNvenc10 : enc.hevcNvenc) {
       args.push('-c:v', 'hevc_nvenc', '-preset', 'p5', '-rc', 'vbr', '-cq', String([20, 25][q]), '-b:v', '0');
-      if (hdrOut) args.push('-profile:v', 'main10', '-pix_fmt', 'p010le');
+      if (hdr) args.push('-profile:v', 'main10', '-pix_fmt', 'p010le');
       else args.push('-pix_fmt', 'yuv420p');
     } else {
-      args.push('-c:v', 'libx265', '-preset', 'medium', '-crf', String([20, 24][q]), '-x265-params', 'log-level=error');
-      args.push('-pix_fmt', hdrOut ? 'yuv420p10le' : 'yuv420p');
+      const xp = ['log-level=error'];
+      if (hdr) xp.push('hdr-opt=1', 'repeat-headers=1', target === 'pq' ? 'colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc' : 'colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc');
+      args.push('-c:v', 'libx265', '-preset', 'medium', '-crf', String([20, 24][q]), '-x265-params', xp.join(':'));
+      args.push('-pix_fmt', hdr ? 'yuv420p10le' : 'yuv420p');
     }
     args.push('-tag:v', 'hvc1');
   }
-  if (hdrOut) args.push('-color_primaries', 'bt2020', '-color_trc', transfer, '-colorspace', 'bt2020nc');
+  if (target === 'hlg') args.push('-color_primaries', 'bt2020', '-color_trc', 'arib-std-b67', '-colorspace', 'bt2020nc');
+  else if (target === 'pq') args.push('-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc');
   else args.push('-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709');
-  args.push('-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', '-progress', 'pipe:1', output);
+  args.push('-color_range', 'tv', '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', '-progress', 'pipe:1', output);
   return args;
 }
 
-async function exportVideo(job, onProgress, signal) {
+async function exportVideo(job, cacheDir, onProgress, signal) {
   const enc = await detectEncoders();
   const duration = job.clips.reduce((s, c) => s + (c.b - c.a), 0);
   try {
-    await run('ffmpeg', buildExportArgs(job, enc, { useHw: true }), { onProgress, duration, signal });
+    await run('ffmpeg', await buildExportArgs(job, enc, { useHw: true, cacheDir }), { onProgress, duration, signal });
   } catch (e) {
     if (signal && signal.cancelled) throw e;
     // Hardware-Dekodierung kann bei manchen Dateien scheitern → ohne wiederholen.
-    await run('ffmpeg', buildExportArgs(job, enc, { useHw: false }), { onProgress, duration, signal });
+    await run('ffmpeg', await buildExportArgs(job, enc, { useHw: false, cacheDir }), { onProgress, duration, signal });
   }
   return { output: job.output, encoder: enc };
 }
 
-module.exports = { setResourcesDir, binary, detectEncoders, probe, makeProxy, buildExportArgs, exportVideo, vfovFor, run };
+module.exports = {
+  setResourcesDir, binary, detectEncoders, probe, makeProxy, stitchStill, buildExportArgs, exportVideo,
+  vfovFor, run, srcColor, sourceGraph, exportEqSize
+};

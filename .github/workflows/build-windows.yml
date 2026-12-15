@@ -1,0 +1,60 @@
+name: Windows-Build
+
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Abhängigkeiten installieren
+        run: npm ci
+
+      - name: Tests
+        run: npm test
+
+      - name: FFmpeg 8.1 (stabil, mit NVENC) holen
+        shell: pwsh
+        run: |
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-shared-8.1.zip"
+          Invoke-WebRequest $url -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath vendor-ffmpeg
+          $bin = (Get-ChildItem vendor-ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
+          "FFBIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append
+          & "$bin\ffmpeg.exe" -hide_banner -version | Select-Object -First 1
+
+      - name: Programm packen
+        run: node tools/pack-win.js "${{ env.FFBIN }}"
+
+      - name: ZIP erstellen
+        shell: pwsh
+        run: |
+          Copy-Item LIESMICH.md dist/Video-App-win32-x64/
+          Compress-Archive -Path dist/Video-App-win32-x64 -DestinationPath Video-App-Windows.zip
+
+      - name: Als Build-Ergebnis hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: Video-App-Windows
+          path: Video-App-Windows.zip
+          retention-days: 14
+
+      - name: An die Freigabe anhängen
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" Video-App-Windows.zip --clobber

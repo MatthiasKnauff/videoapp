@@ -55,10 +55,10 @@ ipcMain.handle('encoders', () => ff.detectEncoders());
 
 ipcMain.handle('probe', (_e, file) => ff.probe(file));
 
-ipcMain.handle('proxy', async (e, { file, info, mediaId }) => {
+ipcMain.handle('proxy', async (e, media) => {
   try {
-    const r = await ff.makeProxy(file, info, cacheDir(), (p) => {
-      if (!e.sender.isDestroyed()) e.sender.send('proxy-progress', { mediaId, progress: p });
+    const r = await ff.makeProxy(media, cacheDir(), (p) => {
+      if (!e.sender.isDestroyed()) e.sender.send('proxy-progress', { mediaId: media.id, progress: p });
     });
     return { ok: true, ...r };
   } catch (err) {
@@ -66,12 +66,42 @@ ipcMain.handle('proxy', async (e, { file, info, mediaId }) => {
   }
 });
 
+ipcMain.handle('stitch-still', async (_e, { media, time }) => {
+  try {
+    return { ok: true, file: await ff.stitchStill(media, time, path.join(cacheDir(), 'standbilder')) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// Kameraprofile (Stitching-Einstellungen je Kameramodell)
+const profilesFile = () => path.join(app.getPath('userData'), 'kameraprofile.json');
+ipcMain.handle('profiles-get', () => {
+  try { return JSON.parse(fs.readFileSync(profilesFile(), 'utf8')); } catch (_) { return {}; }
+});
+ipcMain.handle('profiles-set', (_e, { model, profile }) => {
+  let all = {};
+  try { all = JSON.parse(fs.readFileSync(profilesFile(), 'utf8')); } catch (_) { all = {}; }
+  if (profile) all[model] = profile; else delete all[model];
+  fs.writeFileSync(profilesFile(), JSON.stringify(all, null, 2), 'utf8');
+  return all;
+});
+
+ipcMain.handle('choose-lut', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: 'LUT-Datei wählen',
+    properties: ['openFile'],
+    filters: [{ name: 'LUT (.cube)', extensions: ['cube'] }]
+  });
+  return r.canceled ? null : r.filePaths[0];
+});
+
 ipcMain.handle('open-files', async () => {
   const r = await dialog.showOpenDialog(win, {
     title: 'Videos hinzufügen',
     properties: ['openFile', 'multiSelections'],
     filters: [
-      { name: 'Videos', extensions: ['mp4', 'mov', 'm4v', 'mkv', 'insv', 'osv'] },
+      { name: 'Videos', extensions: ['mp4', 'mov', 'm4v', 'mkv', 'insv', 'osv', 'MP4', 'MOV', 'OSV'] },
       { name: 'Alle Dateien', extensions: ['*'] }
     ]
   });
@@ -91,7 +121,7 @@ ipcMain.handle('export', async (e, job) => {
   const signal = { cancelled: false };
   exportSignals.set(job.id, signal);
   try {
-    const r = await ff.exportVideo(job, (p) => {
+    const r = await ff.exportVideo(job, cacheDir(), (p) => {
       if (!e.sender.isDestroyed()) e.sender.send('export-progress', { id: job.id, progress: p });
     }, signal);
     return { ok: true, ...r };

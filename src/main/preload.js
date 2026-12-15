@@ -5,7 +5,11 @@ const { pathToFileURL } = require('url');
 contextBridge.exposeInMainWorld('api', {
   encoders: () => ipcRenderer.invoke('encoders'),
   probe: (file) => ipcRenderer.invoke('probe', file),
-  proxy: (args) => ipcRenderer.invoke('proxy', args),
+  proxy: (media) => ipcRenderer.invoke('proxy', media),
+  stitchStill: (media, time) => ipcRenderer.invoke('stitch-still', { media, time }),
+  getProfiles: () => ipcRenderer.invoke('profiles-get'),
+  setProfile: (model, profile) => ipcRenderer.invoke('profiles-set', { model, profile }),
+  chooseLut: () => ipcRenderer.invoke('choose-lut'),
   openFiles: () => ipcRenderer.invoke('open-files'),
   chooseExport: (suggested) => ipcRenderer.invoke('choose-export', suggested),
   exportVideo: (job) => ipcRenderer.invoke('export', job),

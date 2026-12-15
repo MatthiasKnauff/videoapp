@@ -67,6 +67,7 @@
       yaw: view ? view.yaw : null,
       pitch: view ? view.pitch : null,
       fov: view ? view.fov : null,
+      roll: view ? (view.roll || 0) : null,
       merged: false
     };
     // Bei Überlappung übernimmt der neue Clip die Blickrichtung des vorhandenen.
@@ -75,6 +76,7 @@
       clip.yaw = overlapping.yaw;
       clip.pitch = overlapping.pitch;
       clip.fov = overlapping.fov;
+      clip.roll = overlapping.roll;
     }
     const merged = mergeOverlaps(clips.concat([clip]), mediaId, overlapping ? overlapping.id : id);
     const result = merged.find((c) => c.mediaId === mediaId && c.a <= clip.a && clip.b <= c.b);

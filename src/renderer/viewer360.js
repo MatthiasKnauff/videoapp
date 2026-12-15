@@ -15,10 +15,13 @@
     precision highp float;
     varying vec2 v;
     uniform sampler2D tex;
-    uniform float yaw, pitch, tanX, tanY;
+    uniform float yaw, pitch, roll, tanX, tanY;
     const float PI = 3.141592653589793;
     void main() {
       vec3 d = normalize(vec3(v.x * tanX, v.y * tanY, 1.0));
+      // Rollen (um die Blickachse) – gleiche Richtung wie v360 roll
+      float cr = cos(roll), sr = sin(roll);
+      d = vec3(d.x * cr + d.y * sr, -d.x * sr + d.y * cr, d.z);
       // Neigung (um X-Achse)
       float cp = cos(pitch), sp = sin(pitch);
       d = vec3(d.x, d.y * cp + d.z * sp, -d.y * sp + d.z * cp);
@@ -68,6 +71,7 @@
     this.u = {
       yaw: gl.getUniformLocation(prog, 'yaw'),
       pitch: gl.getUniformLocation(prog, 'pitch'),
+      roll: gl.getUniformLocation(prog, 'roll'),
       tanX: gl.getUniformLocation(prog, 'tanX'),
       tanY: gl.getUniformLocation(prog, 'tanY')
     };
@@ -76,7 +80,7 @@
   }
 
   Viewer360.prototype.setView = function (view) {
-    this.view = { yaw: view.yaw || 0, pitch: view.pitch || 0, fov: view.fov || 90 };
+    this.view = { yaw: view.yaw || 0, pitch: view.pitch || 0, roll: view.roll || 0, fov: view.fov || 90 };
   };
 
   Viewer360.prototype._loop = function () {
@@ -100,6 +104,7 @@
     const tanY = tanX * (h / w);
     gl.uniform1f(this.u.yaw, (this.view.yaw * Math.PI) / 180);
     gl.uniform1f(this.u.pitch, (this.view.pitch * Math.PI) / 180);
+    gl.uniform1f(this.u.roll, ((this.view.roll || 0) * Math.PI) / 180);
     gl.uniform1f(this.u.tanX, tanX);
     gl.uniform1f(this.u.tanY, tanY);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
