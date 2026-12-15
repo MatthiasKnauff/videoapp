@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('api', {
   encoders: () => ipcRenderer.invoke('encoders'),
   probe: (file) => ipcRenderer.invoke('probe', file),
   proxy: (media) => ipcRenderer.invoke('proxy', media),
+  calibrate: (media, search) => ipcRenderer.invoke('calibrate', { media, search }),
   stitchStill: (media, time) => ipcRenderer.invoke('stitch-still', { media, time }),
   getProfiles: () => ipcRenderer.invoke('profiles-get'),
   setProfile: (model, profile) => ipcRenderer.invoke('profiles-set', { model, profile }),

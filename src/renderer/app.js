@@ -112,7 +112,7 @@
   const isHdrColor = (c) => c === 'hlg' || c === 'pq' || c === 'dlogm';
   /** Was der Hauptprozess über eine Datei wissen muss (ohne Oberflächen-Zustand). */
   function plain(m) {
-    return { id: m.id, path: m.path, info: m.info, rig: m.rig, color: m.color || 'auto', lut: m.lut || null };
+    return { id: m.id, path: m.path, info: m.info, rig: m.rig, color: m.color || 'auto', lut: m.lut || null, cal: m.cal || null, adj: m.adj || null };
   }
 
   // ------------------------------------------------------------ Import
@@ -143,16 +143,43 @@
         m.error = r.error;
       } else {
         m.info = r.info;
+        m.status = 'proxy';
         if (m.info.kind === 'dualfisheye') {
           m.rig = Rig.normalize(state.profiles[m.info.model] || Rig.defaultProfile(m.info.model));
           if (m.info.partner) state.media = state.media.filter((x) => x.path !== m.info.partner);
+          m.status = 'calib';
         }
-        m.status = 'proxy';
       }
       renderAll();
       if (m.id === state.currentId) selectMedia(m.id);
+      if (m.status === 'calib') {
+        // Unbekannte Kamera ohne gespeichertes Profil: Objektivzuordnung automatisch suchen
+        const known = state.profiles[m.info.model] || !(Rig.DEFAULTS[m.info.model] || {}).unverified;
+        await calibrateMedia(m, !known);
+        m.status = 'proxy';
+        renderAll();
+      }
+      pumpProxyQueue();
     }
     pumpProxyQueue();
+  }
+
+  /** Herstellerkalibrierung lesen und die Naht automatisch abgleichen. */
+  async function calibrateMedia(m, search) {
+    const r = await api.calibrate(plain(m), search);
+    if (!media(m.id)) return;
+    if (!r.ok) {
+      m.calibError = r.error;
+      toast(`Automatischer Abgleich für „${m.name}“ fehlgeschlagen – es wird ohne Feinabgleich zusammengesetzt.`, 6000);
+      return;
+    }
+    m.cal = r.cal;
+    m.adj = r.adj;
+    m.seamScore = r.score;
+    if (r.rig) {
+      Object.assign(m.rig, r.rig);
+      toast(`Objektivzuordnung für ${m.info.model} automatisch ermittelt – im ⚙-Dialog „Als Standard speichern“, dann geht es künftig schneller.`, 7000);
+    }
   }
 
   let proxyBusy = false;
@@ -611,6 +638,7 @@
           i.dovi ? el('span', { class: 'badge hdr' }, 'Dolby Vision') : null,
           el('span', { class: 'badge' }, n === 1 ? '1 Clip' : n + ' Clips'));
         body.append(badges);
+        if (m.status === 'calib') body.append(el('div', { class: 'meta' }, 'Naht wird abgeglichen …'));
         if (m.status === 'proxy') {
           body.append(el('div', { class: 'meta' }, i.kind === 'dualfisheye' ? 'Wird zusammengesetzt (Vorschau) …' : 'Arbeitskopie wird erstellt …'),
             el('div', { class: 'mini-progress' }, el('div', { style: `width:${Math.round((m.progress || 0) * 100)}%` })));
@@ -643,6 +671,7 @@
     let text = '';
     if (!m) text = 'Zieh Videos links hinein, um zu beginnen.\n360°-Rohdateien (.insv, .osv), 360°-MP4 und flache Videos (auch iPhone).';
     else if (m.status === 'probe') text = 'Datei wird geprüft …';
+    else if (m.status === 'calib') text = 'Kalibrierung wird gelesen und die Naht automatisch abgeglichen …\nDu kannst schon in den Filmstreifen klicken.';
     else if (m.status === 'proxy') text = `${m.info && m.info.kind === 'dualfisheye' ? 'Rundumbild wird für die Vorschau zusammengesetzt' : 'Arbeitskopie für die Vorschau wird erstellt'} … ${Math.round((m.progress || 0) * 100)} %\nDu kannst schon in den Filmstreifen klicken.`;
     else if (m.status === 'noproxy') text = 'Für diese Datei gibt es keine Vorschau – Clips setzen und Exportieren geht trotzdem.';
     else if (m.status === 'error') text = m.error;
@@ -805,7 +834,7 @@
   }
 
   // ------------------------------------------------------------ Datei-Einstellungen
-  const setUi = { mediaId: null, rig: null, color: 'auto', lut: null, stillTimer: null, stillReq: 0 };
+  const setUi = { mediaId: null, rig: null, color: 'auto', lut: null, cal: null, adj: null, score: null, stillTimer: null, stillReq: 0, busy: false };
 
   function openSettings(id) {
     const m = media(id);
@@ -814,6 +843,9 @@
     setUi.color = m.color || 'auto';
     setUi.lut = m.lut || null;
     setUi.rig = m.rig ? Rig.normalize(JSON.parse(JSON.stringify(m.rig))) : null;
+    setUi.cal = m.cal || null;
+    setUi.adj = m.adj || null;
+    setUi.score = m.seamScore ?? null;
     $('setTitle').textContent = m.name;
     $('setSub').textContent = `${m.info.model} · ${m.info.kind === 'dualfisheye' ? '360° Rohdatei (zwei Objektive)' : m.info.is360 ? '360° (equirektangular)' : 'flaches Video'}`;
     const autoLbl = COLOR_LABEL[m.info.colorAuto] || m.info.colorAuto;
@@ -822,6 +854,15 @@
     $('settingsModal').hidden = false;
     fillSettings();
     if (m.info.kind === 'dualfisheye') refreshStill(true);
+  }
+  function calibText() {
+    if (setUi.busy) return { cls: '', text: 'Naht wird abgeglichen … (vergleicht beide Objektive im Überlappungsbereich)' };
+    const src = setUi.cal ? setUi.cal.note || setUi.cal.source : 'noch nicht abgeglichen';
+    if (setUi.score == null) return { cls: 'warn', text: `Kalibrierung: ${src}.` };
+    const pct = Math.round(Math.max(0, setUi.score) * 100);
+    const cls = pct >= 55 ? 'good' : pct >= 30 ? '' : 'warn';
+    const hint = pct >= 55 ? 'sehr gut' : pct >= 30 ? 'brauchbar (nahe Motive an der Naht senken den Wert)' : 'schwach – „Objektivzuordnung neu suchen“ probieren';
+    return { cls, text: `Kalibrierung: ${src} · automatischer Abgleich · Übereinstimmung an der Naht ${pct} % (${hint})` };
   }
   function fillSettings() {
     $('setColor').value = setUi.color;
@@ -838,10 +879,17 @@
     $('colorHint').textContent = hints[setUi.color] || '';
     const r = setUi.rig;
     if (!r) return;
-    $('rigAxis').value = r.axis;
+    const ct = calibText();
+    $('calibLine').className = 'calib-line ' + ct.cls;
+    $('calibLine').textContent = ct.text;
+    $('btnRecalib').disabled = $('btnSearch').disabled = setUi.busy;
+    $('rigMount').value = r.mount;
     $('rigFov').value = String(r.fov);
+    $('rigFov').disabled = !!(setUi.cal && setUi.cal.source !== 'ideal');
     $('rigBlend').value = String(r.blend);
     $('rigHeading').value = String(r.heading);
+    $('rigLevelPitch').value = String(r.levelPitch);
+    $('rigLevelRoll').value = String(r.levelRoll);
     $('rigSwap').checked = !!r.swap;
     $('rigRot0').value = String(r.lenses[0].rot);
     $('rigRot1').value = String(r.lenses[1].rot);
@@ -853,16 +901,21 @@
     $('outRigFov').textContent = deg1(r.fov);
     $('outRigBlend').textContent = '±' + deg1(r.blend);
     $('outRigHeading').textContent = deg(r.heading);
+    $('outRigLP').textContent = deg1(r.levelPitch);
+    $('outRigLR').textContent = deg1(r.levelRoll);
     $('outRigYaw').textContent = deg1(r.yaw);
     $('outRigPitch').textContent = deg1(r.pitch);
     $('outRigRoll').textContent = deg1(r.roll);
   }
   function readRigFromUi() {
     const r = setUi.rig;
-    r.axis = $('rigAxis').value;
+    const before = JSON.stringify([r.swap, r.lenses]);
+    r.mount = $('rigMount').value;
     r.fov = parseFloat($('rigFov').value);
     r.blend = parseFloat($('rigBlend').value);
     r.heading = parseFloat($('rigHeading').value);
+    r.levelPitch = parseFloat($('rigLevelPitch').value);
+    r.levelRoll = parseFloat($('rigLevelRoll').value);
     r.swap = $('rigSwap').checked;
     r.lenses[0].rot = parseInt($('rigRot0').value, 10);
     r.lenses[1].rot = parseInt($('rigRot1').value, 10);
@@ -871,6 +924,8 @@
     r.yaw = parseFloat($('rigYaw').value);
     r.pitch = parseFloat($('rigPitch').value);
     r.roll = parseFloat($('rigRoll').value);
+    // Andere Objektivzuordnung → bisheriger Abgleich passt nicht mehr
+    if (JSON.stringify([r.swap, r.lenses]) !== before) { setUi.adj = null; setUi.score = null; }
   }
   function refreshStill(now) {
     clearTimeout(setUi.stillTimer);
@@ -880,22 +935,33 @@
       const req = ++setUi.stillReq;
       $('stillBusy').hidden = false;
       const t = m.id === state.currentId ? (video.currentTime || 0) : Math.min(1, m.info.duration / 2);
-      const r = await api.stitchStill({ ...plain(m), rig: setUi.rig, color: setUi.color, lut: setUi.lut }, t);
+      const r = await api.stitchStill({ ...plain(m), rig: setUi.rig, color: setUi.color, lut: setUi.lut, cal: setUi.cal, adj: setUi.adj }, t);
       if (req !== setUi.stillReq) return;
       $('stillBusy').hidden = true;
       if (r.ok) $('stillImg').src = api.fileUrl(r.file) + '?t=' + Date.now();
       else toast('Standbild fehlgeschlagen: ' + r.error.split('\n').slice(-1)[0], 6000);
     }, now ? 0 : 350);
   }
-  $('rigAxis').addEventListener('change', () => {
+  async function recalibrate(search) {
     const m = media(setUi.mediaId);
-    const l = m && Rig.lensesForAxis(m.info.model, $('rigAxis').value);
-    if (l) { setUi.rig.lenses = l; $('rigRot0').value = String(l[0].rot); $('rigRot1').value = String(l[1].rot); $('rigFlip0').checked = l[0].flip; $('rigFlip1').checked = l[1].flip; }
-    readRigFromUi(); fillSettings(); refreshStill(false);
-  });
-  ['rigFov', 'rigBlend', 'rigHeading', 'rigSwap', 'rigRot0', 'rigRot1', 'rigFlip0', 'rigFlip1', 'rigYaw', 'rigPitch', 'rigRoll'].forEach((id) => {
+    if (!m || setUi.busy) return;
+    setUi.busy = true;
+    fillSettings();
+    const r = await api.calibrate({ ...plain(m), rig: setUi.rig }, search);
+    setUi.busy = false;
+    if (!r.ok) { toast('Abgleich fehlgeschlagen: ' + r.error.split('\n')[0], 6000); fillSettings(); return; }
+    setUi.cal = r.cal;
+    setUi.adj = r.adj;
+    setUi.score = r.score;
+    if (r.rig) Object.assign(setUi.rig, r.rig);
+    fillSettings();
+    refreshStill(true);
+  }
+  ['rigMount', 'rigFov', 'rigBlend', 'rigHeading', 'rigLevelPitch', 'rigLevelRoll', 'rigSwap', 'rigRot0', 'rigRot1', 'rigFlip0', 'rigFlip1', 'rigYaw', 'rigPitch', 'rigRoll'].forEach((id) => {
     $(id).addEventListener('input', () => { readRigFromUi(); fillSettings(); refreshStill(false); });
   });
+  $('btnRecalib').addEventListener('click', () => recalibrate(false));
+  $('btnSearch').addEventListener('click', () => recalibrate(true));
   $('setColor').addEventListener('change', (e) => {
     setUi.color = e.target.value;
     fillSettings();
@@ -911,8 +977,10 @@
   $('btnRigDefault').addEventListener('click', () => {
     const m = media(setUi.mediaId);
     setUi.rig = Rig.defaultProfile(m.info.model);
+    setUi.adj = null;
+    setUi.score = null;
     fillSettings();
-    refreshStill(true);
+    recalibrate(false);
   });
   $('btnRigSave').addEventListener('click', async () => {
     const m = media(setUi.mediaId);
@@ -920,18 +988,26 @@
     toast(`Gespeichert: Diese Einstellungen gelten künftig für alle Aufnahmen der ${m.info.model}.`);
   });
   $('btnSetCancel').addEventListener('click', () => { $('settingsModal').hidden = true; setUi.stillReq++; });
-  $('btnSetApply').addEventListener('click', () => {
+  $('btnSetApply').addEventListener('click', async () => {
     const m = media(setUi.mediaId);
     $('settingsModal').hidden = true;
     setUi.stillReq++;
     if (!m) return;
     if (setUi.color === 'lut' && !setUi.lut) { toast('Ohne LUT-Datei bleibt das Farbprofil unverändert.'); setUi.color = m.color; }
-    const changed = m.color !== setUi.color || m.lut !== setUi.lut || (setUi.rig && Rig.key(setUi.rig) !== Rig.key(m.rig));
+    const changed = m.color !== setUi.color || m.lut !== setUi.lut || (setUi.rig && Rig.key(setUi.rig) !== Rig.key(m.rig)) ||
+      JSON.stringify(setUi.adj) !== JSON.stringify(m.adj || null);
     m.color = setUi.color;
     m.lut = setUi.lut;
-    if (setUi.rig) m.rig = setUi.rig;
+    if (setUi.rig) {
+      m.rig = setUi.rig;
+      m.cal = setUi.cal;
+      m.adj = setUi.adj;
+      m.seamScore = setUi.score;
+    }
     if (changed) {
       state.dirty = true;
+      // Objektivzuordnung geändert, aber nicht neu abgeglichen → jetzt abgleichen
+      if (m.info.kind === 'dualfisheye' && !m.adj) { m.status = 'calib'; renderAll(); await calibrateMedia(m, false); }
       rebuildProxy(m);
       toast('Übernommen – die Vorschau wird neu erstellt.');
     }
@@ -1035,7 +1111,7 @@
       version: 2,
       len: state.len,
       tlMode: state.tlMode,
-      media: state.media.map((m) => ({ id: m.id, path: m.path, view: m.view, color: m.color, lut: m.lut, rig: m.rig || null })),
+      media: state.media.map((m) => ({ id: m.id, path: m.path, view: m.view, color: m.color, lut: m.lut, rig: m.rig || null, adj: m.adj || null, seamScore: m.seamScore ?? null })),
       clips: state.clips
     };
   }
@@ -1067,7 +1143,7 @@
       const exists = await api.fileExists(pm.path);
       const m = {
         id: pm.id, path: pm.path, name: baseName(pm.path), status: exists ? 'probe' : 'error', progress: 0,
-        view: { ...DEFAULT_VIEW, ...(pm.view || {}) }, color: pm.color || 'auto', lut: pm.lut || null, rig: pm.rig || null
+        view: { ...DEFAULT_VIEW, ...(pm.view || {}) }, color: pm.color || 'auto', lut: pm.lut || null, rig: pm.rig || null, adj: pm.adj || null, seamScore: pm.seamScore ?? null
       };
       if (!exists) { m.error = 'Datei nicht gefunden: ' + pm.path; missing.push(m.name); }
       state.media.push(m);
@@ -1086,8 +1162,11 @@
       const pr = await api.probe(m.path);
       if (!pr.ok) { m.status = 'error'; m.error = pr.error; continue; }
       m.info = pr.info;
-      if (m.info.kind === 'dualfisheye') m.rig = Rig.normalize(m.rig || state.profiles[m.info.model] || Rig.defaultProfile(m.info.model));
       m.status = 'proxy';
+      if (m.info.kind === 'dualfisheye') {
+        m.rig = Rig.normalize(m.rig || state.profiles[m.info.model] || Rig.defaultProfile(m.info.model));
+        if (!m.adj) { m.status = 'calib'; renderMedia(); await calibrateMedia(m, false); m.status = 'proxy'; }
+      }
       renderMedia();
       if (m.id === state.currentId) selectMedia(m.id);
     }

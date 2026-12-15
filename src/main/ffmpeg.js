@@ -10,6 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const Rig = require('../shared/rig');
 const Color = require('./color');
+const Stitch = require('./stitch');
 
 const IS_WIN = process.platform === 'win32';
 const EXE = IS_WIN ? '.exe' : '';
@@ -171,20 +172,6 @@ function instaPartner(file) {
   }
 }
 
-/** Insta360-Vorschaudatei: VID_…_00_NNN.insv → LRV_…_01_NNN.lrv (X4/X5) bzw. …_11_… (ältere). */
-function instaLrv(file) {
-  const m = path.basename(file).match(/^VID_(\d{8}_\d{6})_\d{2}_(\d+)\.insv$/i);
-  if (!m) return null;
-  const dir = path.dirname(file);
-  try {
-    const want = [`lrv_${m[1]}_01_${m[2]}.lrv`, `lrv_${m[1]}_11_${m[2]}.insv`, `lrv_${m[1]}_11_${m[2]}.lrv`];
-    const hit = fs.readdirSync(dir).find((n) => want.includes(n.toLowerCase()));
-    return hit ? path.join(dir, hit) : null;
-  } catch (_) {
-    return null;
-  }
-}
-
 async function ffprobeJson(file) {
   const r = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', file]);
   return JSON.parse(r.out);
@@ -252,7 +239,6 @@ async function probe(file) {
   const appleModel = fmtTags['com.apple.quicktime.model'] || '';
   const duration = parseFloat(v.duration || (data.format && data.format.duration) || '0');
   if (!duration) return { ok: false, error: 'Die Länge des Videos konnte nicht bestimmt werden.' };
-  const lrf = kind === 'dualfisheye' ? (sibling(file, ['.lrf', '.lrv']) || instaLrv(file)) : null;
   return {
     ok: true,
     info: {
@@ -267,7 +253,6 @@ async function probe(file) {
       kind,
       layout,
       partner,
-      lrf,
       is360: kind !== 'flat',
       colorAuto,
       colorFromSrt: !!srtColor,
@@ -297,33 +282,31 @@ function cacheKey(file, extra) {
   return crypto.createHash('sha1').update(file + '|' + st.size + '|' + st.mtimeMs + '|' + (extra || '')).digest('hex').slice(0, 16);
 }
 
-/** Masken-PNG (equirektangular) für ein Profil und eine Größe. */
-async function ensureMask(cacheDir, rig, w, h) {
-  fs.mkdirSync(cacheDir, { recursive: true });
-  const k = crypto.createHash('sha1').update(Rig.key(rig) + '|' + w + 'x' + h).digest('hex').slice(0, 16);
-  const file = path.join(cacheDir, 'maske-' + k + '.png');
-  if (!fs.existsSync(file)) await run('ffmpeg', Rig.maskArgs(rig, w, h, file));
-  return file;
+const calCache = new Map();
+/** Kalibrierung einer Datei (aus der Datei gelesen, im Speicher gemerkt). */
+async function calibrationOf(m) {
+  if (m.cal && m.cal.intr) return m.cal;
+  if (!calCache.has(m.path)) calCache.set(m.path, await Stitch.fileCalibration(m.path, m.info, run));
+  return calCache.get(m.path);
 }
 
-/** Masken-PNG im Fischaugen-Raum (hängt nur von Sichtfeld und Überblendung ab). */
-async function ensureFisheyeMask(cacheDir, rig) {
-  fs.mkdirSync(cacheDir, { recursive: true });
-  const r = Rig.normalize(rig);
-  const file = path.join(cacheDir, `maske-fisheye-${r.fov}-${r.blend}.png`);
-  if (!fs.existsSync(file)) await run('ffmpeg', Rig.fisheyeMaskArgs(r, file));
-  return file;
+/** Kalibrierung + automatischer Abgleich (für den Hauptprozess-Aufruf "calibrate"). */
+async function calibrate(m, opts = {}) {
+  const r = await Stitch.calibrate(m, { run, bin: binary('ffmpeg') }, opts);
+  calCache.set(m.path, r.cal);
+  return r;
 }
 
 /**
  * Eingänge und Filter für ein Stück Video einer Datei.
- * Liefert { args, filters, out } – `out` ist das Pad mit dem fertigen Bild
- * (bei 360°-Material equirektangular, sonst das Original).
- *   opts: { start, dur, useHw, index (erster Eingangsindex), tag, eqW, eqH, preview, cacheDir }
+ * Liefert { args, filters, out, … } – `out` ist das Pad mit dem fertigen Bild:
+ * flaches Video unverändert; 360°-Rohdateien zusammengesetzt, entweder
+ * equirektangular (eqW × eqH) oder – mit `view` – direkt als Bildausschnitt.
+ *   opts: { start, dur, useHw, index, tag, eqW, eqH, preview, cacheDir, view }
  */
 async function sourceGraph(m, opts) {
   const { start, dur, useHw, tag, preview, cacheDir } = opts;
-  let idx = opts.index;
+  const idx = opts.index;
   const args = [];
   const filters = [];
   const seek = () => {
@@ -344,56 +327,64 @@ async function sourceGraph(m, opts) {
     return { args, filters, out, audioPad, inputs: 1, colorSrc: srcColor(m) };
   }
 
-  // Zwei Fischaugen → equirektangular
+  // --- 360°-Rohdatei: zwei Fischaugen mit Herstellerkalibrierung zusammensetzen
   const rig = Rig.normalize(m.rig || Rig.defaultProfile(info.model));
-  let inA;
-  let inB;
-  let used = 0;
-  let colorSrc = srcColor(m);
-  const useProxyFile = preview && info.lrf;
-  const lensScale = preview ? `,scale=1024:1024` : '';
-  if (useProxyFile) {
-    // DJI .LRF / Insta360 .lrv: beide Objektive nebeneinander, bereits normal gefärbt
-    args.push(...seek(), '-i', info.lrf);
-    filters.push(`[${idx}:v:0]split=2[${tag}l0][${tag}r0]`, `[${tag}l0]crop=iw/2:ih:0:0${lensScale}[${tag}l]`, `[${tag}r0]crop=iw/2:ih:iw/2:0${lensScale}[${tag}r]`);
-    // DJI .LRF: links = Spur 0. Insta360 .lrv: rechts = Spur 0 (an echter X-Aufnahme geprüft).
-    const instaLrvFile = /\.lrv$/i.test(info.lrf) && info.source === 'Insta360';
-    inA = instaLrvFile ? `${tag}r` : `${tag}l`;
-    inB = instaLrvFile ? `${tag}l` : `${tag}r`;
-    used = 1;
-    colorSrc = 'sdr';
-  } else if (info.layout === 'tracks') {
+  const cal = await calibrationOf(m);
+  const model = Stitch.buildModel(rig, cal, info.lensSize, m.adj || null);
+  const colorSrc = srcColor(m);
+  // Quelle je Spur (0/1) als Filter-Pad. Die Vorschau nutzt bewusst das Original
+  // (verkleinert) statt .LRF/.lrv: nur so stimmen Farbe und Naht mit dem Export überein.
+  const track = [`${tag}t0`, `${tag}t1`];
+  let srcSize = info.lensSize;
+  let used = 1;
+  const shrink = preview ? Math.min(srcSize, 1024) : srcSize;
+  const sc = shrink !== srcSize ? `,scale=${shrink}:${shrink}:flags=area` : '';
+  if (info.layout === 'tracks') {
     args.push(...hw(), ...seek(), '-i', m.path);
-    filters.push(`[${idx}:v:0]null${lensScale}[${tag}l]`, `[${idx}:v:1]null${lensScale}[${tag}r]`);
-    inA = `${tag}l`;
-    inB = `${tag}r`;
-    used = 1;
+    filters.push(`[${idx}:v:0]null${sc}[${track[0]}]`, `[${idx}:v:1]null${sc}[${track[1]}]`);
   } else if (info.layout === 'pair') {
     args.push(...hw(), ...seek(), '-i', m.path, ...hw(), ...seek(), '-i', info.partner);
-    filters.push(`[${idx}:v:0]null${lensScale}[${tag}l]`, `[${idx + 1}:v:0]null${lensScale}[${tag}r]`);
-    inA = `${tag}l`;
-    inB = `${tag}r`;
+    filters.push(`[${idx}:v:0]null${sc}[${track[0]}]`, `[${idx + 1}:v:0]null${sc}[${track[1]}]`);
     used = 2;
   } else {
     args.push(...hw(), ...seek(), '-i', m.path);
-    filters.push(`[${idx}:v:0]split=2[${tag}l0][${tag}r0]`, `[${tag}l0]crop=iw/2:ih:0:0${lensScale}[${tag}l]`, `[${tag}r0]crop=iw/2:ih:iw/2:0${lensScale}[${tag}r]`);
-    inA = `${tag}l`;
-    inB = `${tag}r`;
-    used = 1;
+    filters.push(`[${idx}:v:0]split=2[${tag}h0][${tag}h1]`, `[${tag}h0]crop=iw/2:ih:0:0${sc}[${track[0]}]`, `[${tag}h1]crop=iw/2:ih:iw/2:0${sc}[${track[1]}]`);
   }
-  if (info.hasAudio && !useProxyFile) audioPad = `${idx}:a:${info.audioIndex}`;
-  // Mit Blickrichtung (Export): jedes Objektiv direkt in den fertigen Ausschnitt,
-  // sonst (Vorschau/Standbild) ein equirektangulares Rundumbild.
+  srcSize = shrink;
+  if (info.hasAudio) audioPad = `${idx}:a:${info.audioIndex}`;
+  // Tabellen (statisch je Datei und Einstellung)
+  const mdl = Stitch.scaleModel(model, srcSize / info.lensSize);
+  const tdir = path.join(cacheDir, 'tabellen');
+  const ua = Stitch.makeUndistortMaps(mdl, 0, srcSize, tdir);
+  const ub = Stitch.makeUndistortMaps(mdl, 1, srcSize, tdir);
+  const wmap = Stitch.makeWeightMap(mdl, tdir);
+  const T = (dur != null ? dur : info.duration).toFixed(3);
+  const mi = idx + used;
+  for (const f of [ua.x, ua.y, ub.x, ub.y, wmap]) args.push('-loop', '1', '-t', T, '-i', f);
   const view = opts.view || null;
-  const mask = view ? await ensureFisheyeMask(cacheDir, rig) : await ensureMask(cacheDir, rig, opts.eqW, opts.eqH);
-  args.push('-loop', '1', '-t', (dur != null ? dur : info.duration).toFixed(3), '-i', mask);
-  const maskIdx = idx + used;
+  const W = view ? view.w : opts.eqW;
+  const H = view ? view.h : opts.eqH;
+  const v360 = (which, fov) => {
+    const a = Stitch.v360Params(mdl, which, view);
+    const o = view ? `flat:h_fov=${view.hfov.toFixed(3)}:v_fov=${view.vfov.toFixed(3)}` : 'e';
+    return `v360=input=fisheye:output=${o}:ih_fov=${fov.toFixed(3)}:iv_fov=${fov.toFixed(3)}` +
+      `:yaw=${a.yaw.toFixed(4)}:pitch=${a.pitch.toFixed(4)}:roll=${a.roll.toFixed(4)}:w=${W}:h=${H}:interp=lanczos`;
+  };
+  const orient = (i) => Rig.orientFilter(rig.lenses[i]).concat(['format=yuv444p10le']).join(',');
+  const gain = (mdl.gain && mdl.gain[1]) || 1;
   const out = `${tag}eq`;
-  filters.push(Rig.stitchGraph(rig, {
-    inA, inB, maskPad: `${maskIdx}:v`, out, tag: tag + 's', view,
-    w: view ? view.w : opts.eqW, h: view ? view.h : opts.eqH
-  }));
-  return { args, filters, out, audioPad, inputs: used + 1, colorSrc, flat: !!view };
+  filters.push(
+    `[${track[mdl.trackOf[0]]}]${orient(0)}[${tag}oa]`,
+    `[${tag}oa][${mi}:v][${mi + 1}:v]remap[${tag}fa]`,
+    `[${tag}fa]${v360(0, ua.fov)},format=yuva444p10le[${tag}va]`,
+    `[${mi + 4}:v]${v360(0, ua.fov)},format=gray[${tag}wa]`,
+    `[${tag}va][${tag}wa]alphamerge[${tag}am]`,
+    `[${track[mdl.trackOf[1]]}]${orient(1)}[${tag}ob]`,
+    `[${tag}ob][${mi + 2}:v][${mi + 3}:v]remap[${tag}fb]`,
+    `[${tag}fb]${v360(1, ub.fov)},format=yuv444p10le` + (Math.abs(gain - 1) > 0.01 ? `,lutyuv=y='clip(val*${gain.toFixed(4)},minval,maxval)'` : '') + `[${tag}vb]`,
+    `[${tag}vb][${tag}am]overlay=format=auto,format=yuv420p10le[${out}]`
+  );
+  return { args, filters, out, audioPad, inputs: used + 5, colorSrc, flat: !!view };
 }
 
 // ---------------------------------------------------------------- Proxys
@@ -405,7 +396,7 @@ async function sourceGraph(m, opts) {
 async function makeProxy(m, cacheDir, onProgress) {
   fs.mkdirSync(cacheDir, { recursive: true });
   const info = m.info;
-  const settingsKey = JSON.stringify([info.kind, srcColor(m), m.lut || '', info.kind === 'dualfisheye' ? Rig.key(m.rig || Rig.defaultProfile(info.model)) : '', 'v3']);
+  const settingsKey = JSON.stringify([info.kind, srcColor(m), m.lut || '', info.kind === 'dualfisheye' ? [Rig.key(m.rig || Rig.defaultProfile(info.model)), m.adj || null] : '', 'v4']);
   const key = cacheKey(m.path, settingsKey);
   const out = path.join(cacheDir, key + '.mp4');
   const strip = path.join(cacheDir, key + '-strip.jpg');
@@ -475,13 +466,6 @@ async function stitchStill(m, time, cacheDir) {
 function vfovFor(hfov, w, h) {
   const r = (hfov * Math.PI) / 180;
   return (2 * Math.atan(Math.tan(r / 2) * (h / w)) * 180) / Math.PI;
-}
-
-/** Größe des equirektangularen Zwischenbilds beim Export. */
-function exportEqSize(info) {
-  const lens = info.lensSize || 2048;
-  const w = Math.min(7680, Math.max(2048, Math.round((lens * 2) / 16) * 16));
-  return { w, h: w / 2 };
 }
 
 /**
@@ -575,5 +559,5 @@ async function exportVideo(job, cacheDir, onProgress, signal) {
 
 module.exports = {
   setResourcesDir, binary, detectEncoders, probe, makeProxy, stitchStill, buildExportArgs, exportVideo,
-  vfovFor, run, srcColor, sourceGraph, exportEqSize
+  vfovFor, run, srcColor, sourceGraph, calibrate
 };

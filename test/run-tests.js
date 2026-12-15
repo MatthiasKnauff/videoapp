@@ -106,21 +106,33 @@ testAsync('Export-Befehl: v360 mit Blickrichtung je Clip, concat, Farbumrechnung
   assert.ok(args.includes('hevc_nvenc') && args.includes('main10'));
 });
 
-testAsync('Rohdatei (zwei Objektive): Stitching-Kette mit Maske', async () => {
+testAsync('Rohdatei (zwei Objektive): Entzerrung + v360 + Überblendung', async () => {
   const ff = require('../src/main/ffmpeg');
   const Rig = require('../src/shared/rig');
+  const St = require('../src/main/stitch');
   const os = require('os');
   const fs = require('fs');
   const cacheDir = fs.mkdtempSync(require('path').join(os.tmpdir(), 'va-test-'));
-  const info = { kind: 'dualfisheye', layout: 'tracks', is360: true, colorAuto: 'dlogm', hasAudio: false, audioIndex: -1, fps: 50, model: 'DJI Avata 360', duration: 5, lensSize: 3840 };
-  const m = { id: 'r', path: 'x.osv', info, rig: Rig.defaultProfile('DJI Avata 360'), color: 'auto' };
-  const g = await ff.sourceGraph(m, { start: 1, dur: 3, useHw: false, index: 0, tag: 't', preview: false, cacheDir, eqW: 512, eqH: 256 });
+  const info = { kind: 'dualfisheye', layout: 'tracks', is360: true, colorAuto: 'dlogm', hasAudio: false, audioIndex: -1, fps: 50, model: 'DJI Avata 360', duration: 5, lensSize: 256 };
+  const cal = { source: 'dji', intr: [0, 1].map(() => ({ fx: 70, fy: 70, cx: 127.5, cy: 127.5, k: [0.08, -0.03, 0.02, -0.01], maxTheta: 100 * Math.PI / 180 })) };
+  const m = { id: 'r', path: 'x.osv', info, rig: Rig.defaultProfile('DJI Avata 360'), color: 'auto', cal, adj: { rot: [0.5, -0.5, 0.1], fscale: [1, 1], gain: [1, 1.1] } };
+  const g = await ff.sourceGraph(m, { start: 1, dur: 3, useHw: false, index: 0, tag: 't', preview: false, cacheDir, view: { yaw: 10, pitch: 0, roll: 0, hfov: 90, vfov: 59, w: 320, h: 180 } });
   const f = g.filters.join(';');
-  assert.ok(f.includes('v360=input=fisheye:output=e:ih_fov=190.000'));
-  assert.ok(f.includes('pitch=-90.000') && f.includes('pitch=90.000'), 'senkrechte Objektivachse');
-  assert.ok(f.includes('alphamerge') && f.includes('overlay'));
-  assert.strictEqual(g.colorSrc, 'dlogm');
-  assert.ok(fs.readdirSync(cacheDir).some((x) => x.startsWith('maske-')), 'Maske wurde erzeugt');
+  assert.ok(f.includes('remap') && f.includes('v360=input=fisheye:output=flat'), 'Entzerrung + direkte Umrechnung');
+  assert.ok(f.includes('alphamerge') && f.includes('overlay') && f.includes('lutyuv'), 'Überblendung und Helligkeitsabgleich');
+  assert.strictEqual(g.inputs, 6);
+  assert.ok(fs.readdirSync(require('path').join(cacheDir, 'tabellen')).some((x) => x.startsWith('ent-')), 'Tabellen erzeugt');
+  // Linsenmodell: monoton fortgesetzt jenseits von 80°
+  const out = [0, 0, 0];
+  const r = (deg) => { St.project([Math.sin(deg * Math.PI / 180), 0, Math.cos(deg * Math.PI / 180)], cal.intr[0], out); return out[0]; };
+  assert.ok(r(95) > r(90) && r(90) > r(85), 'Verzeichnungskurve steigt am Rand weiter');
+});
+
+test('DJI-Kalibrierung und Insta360-offset lesen', () => {
+  const St = require('../src/main/stitch');
+  const o = St.parseInstaOffset('xx2_2897.220_3988.260_3009.800_-1.476_0.315_89.013_2905.070_11990.850_3018.600_1.458_0.167_89.200_16000_6000_10958');
+  assert.strictEqual(o.width, 16000);
+  assert.strictEqual(o.lenses[1].cx, 11990.85);
 });
 
 test('D-Log M: 18 % Grau bei Code 0,40; HLG 0,38', () => {
@@ -135,8 +147,9 @@ test('Kameramodell aus Tags', () => {
   assert.strictEqual(R.modelFrom('{"encoder":"DJI Avata360"}', 'x.osv'), 'DJI Avata 360');
   assert.strictEqual(R.modelFrom('{}', 'CAM_0001.OSV'), 'DJI Osmo 360');
   assert.strictEqual(R.modelFrom('{}', 'VID_1.insv'), 'Insta360 X');
-  assert.strictEqual(R.defaultProfile('DJI Avata 360').axis, 'vertical');
-  assert.strictEqual(R.defaultProfile('Insta360 X').lenses[1].rot, 180);
+  assert.strictEqual(R.defaultProfile('DJI Avata 360').lenses[0].rot, 270);
+  assert.strictEqual(R.defaultProfile('Insta360 X').swap, true);
+  assert.strictEqual(R.normalize({ axis: 'horizontal' }).mount, 'upright');
 });
 
 Promise.all(pending).then(() => console.log(`\n${n} Tests bestanden.`)).catch((e) => { console.error(e); process.exit(1); });

@@ -1,7 +1,7 @@
 {
   "name": "video-app",
   "productName": "Video-App",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Klick-Schnitt für 360°- und flache Videos (Insta360, DJI)",
   "main": "src/main/main.js",
   "private": true,

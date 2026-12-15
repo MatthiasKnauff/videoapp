@@ -323,3 +323,10 @@ kbd {
 .lens-row select { height: 30px; }
 .stitch-actions { display: flex; gap: 8px; margin-top: 12px; }
 .lut-row[hidden], .set-sec[hidden] { display: none; }
+
+.calib-line { margin-top: 10px; font-size: 12px; padding: 7px 9px; border-radius: 8px; background: var(--accent-soft); color: #23324A; }
+.calib-line.good { background: #ECFDF3; color: #085D3A; }
+.calib-line.warn { background: #FEF6EE; color: #8A3D06; }
+.stitch-adv { margin-top: 12px; font-size: 12px; color: #3B434D; }
+.stitch-adv summary { cursor: pointer; font-weight: 600; }
+.stitch-actions { flex-wrap: wrap; }

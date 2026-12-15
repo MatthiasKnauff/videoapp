@@ -66,6 +66,14 @@ ipcMain.handle('proxy', async (e, media) => {
   }
 });
 
+ipcMain.handle('calibrate', async (_e, { media, search }) => {
+  try {
+    return { ok: true, ...(await ff.calibrate(media, { search: !!search })) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
 ipcMain.handle('stitch-still', async (_e, { media, time }) => {
   try {
     return { ok: true, file: await ff.stitchStill(media, time, path.join(cacheDir(), 'standbilder')) };

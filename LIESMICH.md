@@ -1,6 +1,6 @@
 # Video-App – Klick-Schnitt für 360°- und flache Videos
 
-Version 0.2.0 · Windows 64 Bit · Electron + FFmpeg
+Version 0.3.0 · Windows 64 Bit · Electron + FFmpeg
 
 ## Starten
 
@@ -26,6 +26,14 @@ Version 0.2.0 · Windows 64 Bit · Electron + FFmpeg
   - H.265 10 Bit HDR (nur wenn alle Clips dieselbe HDR-Art haben), H.265 SDR oder H.264 SDR.
   - Mit Nvidia-Karte wird über NVENC kodiert, sonst über den Prozessor.
 - **Projekt speichern/öffnen** (`.vaprojekt`), Rückgängig/Wiederholen, Tastenkürzel unter „Tasten“.
+
+## Neu in 0.3.0 – Präzisions-Stitching
+
+- **Herstellerkalibrierung aus der Datei:** DJI (.osv) liefert je Objektiv Brennweite, Mittelpunkt und Verzeichnung (Kannala-Brandt), Insta360 (.insv) Mittelpunkt und Bildkreis. Die Verzeichnung wird jenseits von 80° gleichmäßig fortgesetzt (DJIs Kurve kippt sonst an der Naht um).
+- **Automatischer Abgleich je Aufnahme:** Lage des zweiten Objektivs, Brennweite und Helligkeit werden so eingestellt, dass die Kanten im Überlappungsbereich übereinstimmen (robust: verdeckte Stellen wie Drohnenrumpf, Gehäuse, Himmel zählen nicht). Der ⚙-Dialog zeigt die Übereinstimmung in Prozent.
+- **Objektivzuordnung gemessen** statt geschätzt (Avata 360, Insta360 X4); bei unbekannten Kameras sucht die App sie beim ersten Import selbst.
+- **Zweistufig ohne Treppenstufen:** erst Entzerrung 1:1 (remap), dann v360 mit Lanczos-Interpolation – Vorschau, Standbild und Export rechnen identisch. Die Vorschau entsteht jetzt immer aus dem Original (gleiche Farben wie der Export).
+- ⚙-Dialog: Kamera flach/aufrecht, Horizont (Neigung/Kippen), „Naht neu abgleichen“, „Objektivzuordnung neu suchen“.
 
 ## Neu in 0.2.0
 
