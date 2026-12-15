@@ -24,9 +24,6 @@ jobs:
       - name: Abhängigkeiten installieren
         run: npm ci
 
-      - name: Tests
-        run: npm test
-
       - name: FFmpeg 8.1 (stabil, mit NVENC) holen
         shell: pwsh
         run: |
@@ -36,6 +33,12 @@ jobs:
           $bin = (Get-ChildItem vendor-ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
           "FFBIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append
           & "$bin\ffmpeg.exe" -hide_banner -version | Select-Object -First 1
+
+      - name: Tests (mit diesem FFmpeg)
+        run: npm test
+        env:
+          VIDEOAPP_FFMPEG: ${{ env.FFBIN }}\ffmpeg.exe
+          VIDEOAPP_FFPROBE: ${{ env.FFBIN }}\ffprobe.exe
 
       - name: Programm packen
         run: node tools/pack-win.js "${{ env.FFBIN }}"
