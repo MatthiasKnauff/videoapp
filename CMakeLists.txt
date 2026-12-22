@@ -45,6 +45,7 @@ include(cmake/FindFFmpeg.cmake)
 add_subdirectory(src/core)
 add_subdirectory(src/media)
 add_subdirectory(src/render)
+add_subdirectory(src/engine)
 add_subdirectory(src/app)
 add_subdirectory(src/cli)
 

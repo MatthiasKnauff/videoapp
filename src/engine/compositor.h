@@ -1,0 +1,111 @@
+// Compositor: liefert das fertige Bild des Films (oder eines Clips) zu einer
+// Zeit – Decodieren, Stitchen, Stabilisieren, Blickführung (Keyframes),
+// Übergänge zwischen Clips. Für Vorschau (Proxy-Dateien) und Export (Originale).
+#pragma once
+#include <QOpenGLFunctions_3_3_Core>
+#include <QString>
+#include <map>
+#include <memory>
+#include "core/project.h"
+#include "core/stabilize.h"
+#include "media/decoder.h"
+#include "render/stitcher.h"
+#include "source.h"
+
+namespace va::engine {
+
+/// Bilder eines Mediums nach Quellzeit, fortlaufend decodiert (Spulen nur bei Sprüngen).
+class ClipPlayer {
+public:
+    bool open(const std::shared_ptr<Source>& src, const QString& proxyPath, bool hwaccel);
+    /// Bild(er) zur Quellzeit (s). Bei DualFisheye zwei Bilder (bzw. eines side-by-side).
+    bool frameAt(double srcTime, bool& changed);
+    const media::Frame& frame(int i) const { return frames_[i]; }
+    bool sideBySide() const { return sbs_; }
+    bool usingProxy() const { return proxy_; }
+    double fps() const { return fps_; }
+    int lensWidth() const { return sbs_ ? frames_[0].width / 2 : frames_[0].width; }
+    int lensHeight() const { return frames_[0].height; }
+    const std::shared_ptr<Source>& source() const { return src_; }
+
+private:
+    std::shared_ptr<Source> src_;
+    std::unique_ptr<media::VideoDecoder> dec_[2];
+    media::Frame frames_[2];
+    int n_ = 1;
+    bool sbs_ = false, proxy_ = false;
+    double fps_ = 30;
+    double lastPts_ = -1;
+};
+
+struct FilmPosition {
+    int clipIndex = -1;        // Clip A
+    double clipTime = 0;       // Ausgabezeit innerhalb von Clip A
+    int nextIndex = -1;        // Clip B während eines Übergangs
+    double nextTime = 0;
+    double transition = 0;     // 0..1 Fortschritt des Übergangs
+    QString transitionType;
+};
+
+class Compositor : protected QOpenGLFunctions_3_3_Core {
+public:
+    Compositor();
+    ~Compositor();
+    /// GL-Kontext muss aktiv sein.
+    bool init(std::string* error = nullptr);
+    void setProject(const Project* p, const QString& cacheDir, bool proxyMode, int proxyLensSize, bool hwaccel);
+    void setOutput(int w, int h, color::Output out);
+    void setStabilize(bool on) { stabilize_ = on; }
+
+    /// Position im Film für eine Filmzeit.
+    FilmPosition locate(double filmTime) const;
+    /// Film zur Zeit t rendern (in den internen Framebuffer). Danach readPixels().
+    bool renderFilm(double filmTime, std::string* error = nullptr);
+    /// Einen Clip zur Clipzeit (Ausgabezeit innerhalb des Clips) rendern.
+    bool renderClip(size_t clipIndex, double clipTime, std::string* error = nullptr);
+    /// Direkt eine Quelle mit freiem Blick rendern (für Datei-Ansicht/Stichbild).
+    bool renderMedia(const QString& mediaId, double srcTime, const ViewState& view, bool stabilizeClip, std::string* error = nullptr);
+
+    bool readPixels16(std::vector<uint16_t>& rgb);
+    bool readPixels8(std::vector<uint8_t>& rgb);
+    GLuint outputTexture() const { return outTex_; }
+    int outputWidth() const { return outW_; }
+    int outputHeight() const { return outH_; }
+    /// Quelle (geladen) zu einem Medium
+    std::shared_ptr<Source> source(const QString& mediaId);
+    std::shared_ptr<ClipPlayer> player(const QString& mediaId);
+    const std::string& error() const { return error_; }
+
+private:
+    struct Target {
+        GLuint fbo = 0, tex = 0;
+        int w = 0, h = 0;
+    };
+    bool ensureTarget(Target& t, int w, int h);
+    bool renderInto(Target& t, const Clip& clip, double clipTime, std::string* error);
+    bool renderSourceInto(Target& t, const std::shared_ptr<Source>& src, double srcTime, const ViewState& view, bool stab, StabMode mode, const ColorAdjust& ca, bool mirror, double stabSmooth, std::string* error);
+    bool blend(const Target& a, const Target& b, double progress, const QString& type);
+    bool prepareStab(const Clip& clip, const std::shared_ptr<Source>& src);
+    render::Stitcher& stitcherFor(const std::shared_ptr<Source>& src, const ClipPlayer& pl);
+
+    const Project* project_ = nullptr;
+    QString cacheDir_;
+    bool proxyMode_ = false;
+    int proxyLens_ = 1280;
+    bool hwaccel_ = false;
+    bool stabilize_ = true;
+    int outW_ = 1920, outH_ = 1080;
+    color::Output output_ = color::Output::SDR;
+    std::map<QString, std::shared_ptr<Source>> sources_;
+    std::map<QString, std::shared_ptr<ClipPlayer>> players_;
+    std::map<QString, std::unique_ptr<render::Stitcher>> stitchers_;
+    std::map<QString, QString> stitcherKey_;
+    std::map<QString, std::unique_ptr<Stabilizer>> stabs_;
+    std::map<QString, QString> stabKey_;
+    Target a_, b_;
+    GLuint outFbo_ = 0, outTex_ = 0;
+    GLuint blendProg_ = 0, vao_ = 0;
+    std::string error_;
+};
+
+} // namespace va::engine

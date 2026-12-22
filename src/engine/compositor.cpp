@@ -1,0 +1,535 @@
+#include "compositor.h"
+#include <QFile>
+#include <QOpenGLContext>
+#include <algorithm>
+#include <cmath>
+
+namespace va::engine {
+
+// ------------------------------------------------------------ ClipPlayer
+
+bool ClipPlayer::open(const std::shared_ptr<Source>& src, const QString& proxyPath, bool hwaccel)
+{
+    src_ = src;
+    const MediaItem& m = src->item;
+    bool dual = m.kind == MediaKind::DualFisheye;
+    proxy_ = !proxyPath.isEmpty() && QFile::exists(proxyPath);
+    if (proxy_) {
+        dec_[0] = std::make_unique<media::VideoDecoder>();
+        auto pr = media::probe(proxyPath.toStdString());
+        if (pr.video.empty() || !dec_[0]->open(proxyPath.toStdString(), pr.video[0].index, false)) {
+            proxy_ = false;
+        } else {
+            n_ = 1;
+            sbs_ = dual;
+            fps_ = dec_[0]->fps();
+            return true;
+        }
+    }
+    n_ = dual && !m.sideBySide ? 2 : 1;
+    sbs_ = dual && m.sideBySide;
+    for (int i = 0; i < n_; ++i) {
+        dec_[i] = std::make_unique<media::VideoDecoder>();
+        if (!dec_[i]->open(m.path.toStdString(), m.trackIndex[i], hwaccel)) {
+            if (!hwaccel || !dec_[i]->open(m.path.toStdString(), m.trackIndex[i], false)) return false;
+        }
+    }
+    fps_ = dec_[0]->fps();
+    return true;
+}
+
+bool ClipPlayer::frameAt(double t, bool& changed)
+{
+    changed = false;
+    double step = 1.0 / std::max(1.0, fps_);
+    t = std::max(0.0, t);
+    bool need = lastPts_ < 0 || t < lastPts_ - 0.25 * step || t > lastPts_ + 3.0 * step;
+    if (!need && t < lastPts_ + step * 0.75) return true; // dasselbe Bild
+    if (need) {
+        for (int i = 0; i < n_; ++i)
+            if (!dec_[i]->seek(t)) return false;
+        lastPts_ = -1;
+    }
+    for (int guard = 0; guard < 400; ++guard) {
+        media::Frame tmp[2];
+        for (int i = 0; i < n_; ++i) {
+            if (!dec_[i]->next(tmp[i])) {
+                if (lastPts_ >= 0) return true; // Ende: letztes Bild behalten
+                return false;
+            }
+        }
+        for (int i = 0; i < n_; ++i) frames_[i] = std::move(tmp[i]);
+        lastPts_ = frames_[0].pts;
+        changed = true;
+        if (lastPts_ + step * 0.75 > t) return true;
+    }
+    return true;
+}
+
+// ------------------------------------------------------------ Compositor
+
+static const char* BLEND_VERT = R"GLSL(#version 330 core
+out vec2 vUv;
+void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); vUv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }
+)GLSL";
+
+static const char* BLEND_FRAG = R"GLSL(#version 330 core
+in vec2 vUv;
+out vec4 fragColor;
+uniform sampler2D uA, uB;
+uniform float uP, uAspect;
+uniform int uType;
+void main() {
+  vec3 a = texture(uA, vUv).rgb;
+  vec3 b = texture(uB, vUv).rgb;
+  float p = clamp(uP, 0.0, 1.0);
+  vec3 c = b;
+  if (uType == 1) c = mix(a, b, p);
+  else if (uType == 2) c = p < 0.5 ? a * (1.0 - 2.0 * p) : b * (2.0 * p - 1.0);
+  else if (uType == 3) c = p < 0.5 ? mix(a, vec3(1.0), 2.0 * p) : mix(vec3(1.0), b, 2.0 * p - 1.0);
+  else if (uType == 4) c = vUv.x < p ? b : a;
+  else if (uType == 5) c = vUv.x > 1.0 - p ? b : a;
+  else if (uType == 6) c = vUv.y > 1.0 - p ? b : a;
+  else if (uType == 7) c = vUv.y < p ? b : a;
+  else if (uType == 8) { vec2 uv = (vUv - 0.5) / (1.0 + 0.4 * p) + 0.5; vec3 az = texture(uA, uv).rgb; c = mix(az, b, smoothstep(0.3, 1.0, p)); }
+  else if (uType == 9) { vec2 d = (vUv - 0.5) * vec2(uAspect, 1.0); float r = length(d) / length(vec2(0.5 * uAspect, 0.5)); c = r < p ? b : a; }
+  else if (uType == 10) { float s = smoothstep(0.0, 1.0, p); c = mix(a, b, s); }
+  fragColor = vec4(c, 1.0);
+}
+)GLSL";
+
+Compositor::Compositor() = default;
+Compositor::~Compositor()
+{
+    if (QOpenGLContext::currentContext() && vao_) {
+        glDeleteVertexArrays(1, &vao_);
+        if (blendProg_) glDeleteProgram(blendProg_);
+        for (Target* t : { &a_, &b_ }) {
+            if (t->fbo) glDeleteFramebuffers(1, &t->fbo);
+            if (t->tex) glDeleteTextures(1, &t->tex);
+        }
+        if (outFbo_) glDeleteFramebuffers(1, &outFbo_);
+        if (outTex_) glDeleteTextures(1, &outTex_);
+    }
+    stitchers_.clear();
+}
+
+static GLuint compileProg(QOpenGLFunctions_3_3_Core* gl, const char* vs, const char* fs, std::string& err)
+{
+    auto sh = [&](GLenum t, const char* src) {
+        GLuint s = gl->glCreateShader(t);
+        gl->glShaderSource(s, 1, &src, nullptr);
+        gl->glCompileShader(s);
+        GLint ok = 0;
+        gl->glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+        if (!ok) {
+            char buf[2048];
+            GLsizei n = 0;
+            gl->glGetShaderInfoLog(s, sizeof buf, &n, buf);
+            err.assign(buf, size_t(n));
+            gl->glDeleteShader(s);
+            return GLuint(0);
+        }
+        return s;
+    };
+    GLuint v = sh(GL_VERTEX_SHADER, vs);
+    if (!v) return 0;
+    GLuint f = sh(GL_FRAGMENT_SHADER, fs);
+    if (!f) return 0;
+    GLuint p = gl->glCreateProgram();
+    gl->glAttachShader(p, v);
+    gl->glAttachShader(p, f);
+    gl->glLinkProgram(p);
+    gl->glDeleteShader(v);
+    gl->glDeleteShader(f);
+    return p;
+}
+
+bool Compositor::init(std::string* error)
+{
+    if (!initializeOpenGLFunctions()) {
+        if (error) *error = "OpenGL 3.3 nicht verfügbar";
+        return false;
+    }
+    glGenVertexArrays(1, &vao_);
+    std::string err;
+    blendProg_ = compileProg(this, BLEND_VERT, BLEND_FRAG, err);
+    if (!blendProg_) {
+        if (error) *error = "Übergangs-Shader: " + err;
+        return false;
+    }
+    glGenFramebuffers(1, &outFbo_);
+    glGenTextures(1, &outTex_);
+    return true;
+}
+
+void Compositor::setProject(const Project* p, const QString& cacheDir, bool proxyMode, int proxyLensSize, bool hwaccel)
+{
+    project_ = p;
+    cacheDir_ = cacheDir;
+    proxyMode_ = proxyMode;
+    proxyLens_ = proxyLensSize;
+    hwaccel_ = hwaccel;
+}
+
+void Compositor::setOutput(int w, int h, color::Output out)
+{
+    outW_ = w;
+    outH_ = h;
+    output_ = out;
+}
+
+bool Compositor::ensureTarget(Target& t, int w, int h)
+{
+    if (t.fbo && t.w == w && t.h == h) return true;
+    if (!t.fbo) glGenFramebuffers(1, &t.fbo);
+    if (!t.tex) glGenTextures(1, &t.tex);
+    glBindTexture(GL_TEXTURE_2D, t.tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16, w, h, 0, GL_RGBA, GL_UNSIGNED_SHORT, nullptr);
+    glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.tex, 0);
+    bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    t.w = w;
+    t.h = h;
+    return ok;
+}
+
+std::shared_ptr<Source> Compositor::source(const QString& mediaId)
+{
+    auto it = sources_.find(mediaId);
+    if (it != sources_.end()) return it->second;
+    if (!project_) return nullptr;
+    const MediaItem* m = project_->mediaById(mediaId);
+    if (!m) return nullptr;
+    QString err;
+    auto s = loadSource(*m, &err);
+    if (!s) {
+        error_ = err.toStdString();
+        return nullptr;
+    }
+    sources_[mediaId] = s;
+    return s;
+}
+
+std::shared_ptr<ClipPlayer> Compositor::player(const QString& mediaId)
+{
+    auto it = players_.find(mediaId);
+    if (it != players_.end()) return it->second;
+    auto src = source(mediaId);
+    if (!src) return nullptr;
+    auto p = std::make_shared<ClipPlayer>();
+    QString proxy = proxyMode_ ? (src->item.proxyPath.isEmpty() ? proxyPathFor(src->item, cacheDir_, proxyLens_) : src->item.proxyPath) : QString();
+    if (!p->open(src, proxy, hwaccel_)) {
+        error_ = "Datei konnte nicht decodiert werden: " + src->item.name.toStdString();
+        return nullptr;
+    }
+    players_[mediaId] = p;
+    return p;
+}
+
+render::Stitcher& Compositor::stitcherFor(const std::shared_ptr<Source>& src, const ClipPlayer& pl)
+{
+    const MediaItem& m = src->item;
+    QString key = QString("%1|%2|%3|%4|%5|%6|%7|%8|%9|%10|%11|%12").arg(m.adjust.rot2[0]).arg(m.adjust.rot2[1]).arg(m.adjust.rot2[2]).arg(m.adjust.fscale[0]).arg(m.adjust.fscale[1]).arg(m.adjust.gain[0]).arg(m.adjust.gain[1]).arg(m.adjust.blendDeg).arg(pl.lensWidth()).arg(pl.lensHeight()).arg(m.lutPath).arg(int(m.kind));
+    auto it = stitchers_.find(m.id);
+    if (it == stitchers_.end() || stitcherKey_[m.id] != key) {
+        auto st = std::make_unique<render::Stitcher>();
+        std::string err;
+        st->init(&err);
+        if (m.kind == MediaKind::DualFisheye) {
+            Rig rig = src->rig ? *src->rig : Rig::ideal(pl.lensWidth(), 200);
+            st->setRig(rig, m.adjust, pl.lensWidth(), pl.lensHeight(), &err);
+        } else {
+            st->setSingle(m.kind == MediaKind::Equirect ? render::SingleKind::Equirect : render::SingleKind::Flat, pl.lensWidth(), pl.lensHeight(), &err);
+        }
+        if (!m.lutPath.isEmpty()) st->loadLut(m.lutPath.toStdString());
+        if (!err.empty()) error_ = err;
+        stitchers_[m.id] = std::move(st);
+        stitcherKey_[m.id] = key;
+    }
+    return *stitchers_[m.id];
+}
+
+bool Compositor::prepareStab(const Clip& clip, const std::shared_ptr<Source>& src)
+{
+    StabMode mode = clip.stabDefault && project_ ? project_->stabDefault : clip.stab;
+    double smooth = project_ ? project_->stabSmooth : 1.0;
+    QString key = QString("%1|%2|%3|%4|%5").arg(clip.start).arg(clip.end).arg(int(mode)).arg(smooth).arg(src->item.adjust.heading);
+    if (stabs_.count(clip.id) && stabKey_[clip.id] == key) return true;
+    StabSettings ss;
+    ss.mode = mode;
+    ss.smoothSec = smooth;
+    auto st = std::make_unique<Stabilizer>(&src->attitude, &src->clock, src->item.adjust, ss);
+    std::vector<double> times;
+    double fps = src->item.fps > 0 ? src->item.fps : 30;
+    for (double t = clip.start; t <= clip.end + 1e-6; t += 1.0 / fps) times.push_back(t);
+    st->prepare(times);
+    stabs_[clip.id] = std::move(st);
+    stabKey_[clip.id] = key;
+    return true;
+}
+
+bool Compositor::renderSourceInto(Target& t, const std::shared_ptr<Source>& src, double srcTime, const ViewState& view, bool stab, StabMode mode, const ColorAdjust& ca, bool mirror, double smooth, std::string* error)
+{
+    auto pl = player(src->item.id);
+    if (!pl) {
+        if (error) *error = error_;
+        return false;
+    }
+    bool changed = false;
+    if (!pl->frameAt(srcTime, changed)) {
+        if (error) *error = "Bild konnte nicht decodiert werden (" + src->item.name.toStdString() + ")";
+        return false;
+    }
+    render::Stitcher& st = stitcherFor(src, *pl);
+    if (changed || true) st.upload(pl->frame(0), pl->frame(1), pl->sideBySide());
+    if (!ensureTarget(t, outW_, outH_)) {
+        if (error) *error = "Framebuffer";
+        return false;
+    }
+    render::View v;
+    v.width = outW_;
+    v.height = outH_;
+    v.hfovDeg = view.fov;
+    v.mirror = mirror;
+    switch (view.kind) {
+    case ViewKind::Fisheye: v.projection = render::Projection::Fisheye; break;
+    case ViewKind::Stereographic: v.projection = render::Projection::Stereographic; break;
+    case ViewKind::Equirect: v.projection = render::Projection::Equirect; break;
+    default: v.projection = render::Projection::Flat;
+    }
+    const Adjust& adj = src->item.adjust;
+    if (stab && mode != StabMode::Off && src->stabilizable()) {
+        StabSettings ss;
+        ss.mode = mode;
+        ss.smoothSec = smooth;
+        // Stabilizer ohne Clipbezug: Rohkurs (bei HorizonFollow wird der Clip-Stabilizer in renderInto genutzt)
+        Stabilizer s(&src->attitude, &src->clock, adj, ss);
+        v.rigFromView = s.rigFromViewAt(srcTime, view.yaw, view.pitch, view.roll);
+    } else {
+        v.rigFromView = Rig::worldToRig(adj) * v360(view.yaw, view.pitch, view.roll);
+    }
+    render::ColorSettings cs;
+    cs.input = src->item.colorInput;
+    cs.output = output_;
+    cs.exposure = std::pow(2.0, ca.exposure);
+    cs.useLut = !src->item.lutPath.isEmpty() && !src->item.colorAuto;
+    cs.brightness = ca.brightness;
+    cs.contrast = ca.contrast;
+    cs.saturation = ca.saturation;
+    if (!st.render(v, cs, int(t.fbo))) {
+        if (error) *error = st.error();
+        return false;
+    }
+    return true;
+}
+
+bool Compositor::renderInto(Target& t, const Clip& clip, double clipTime, std::string* error)
+{
+    auto src = source(clip.mediaId);
+    if (!src) {
+        if (error) *error = error_;
+        return false;
+    }
+    double srcLen = clip.length();
+    double local = std::clamp(clipTime * std::abs(clip.speed), 0.0, srcLen);
+    double srcTime = clip.speed >= 0 ? clip.start + local : clip.end - local;
+    ViewState view = clip.viewAtClipTime(clipTime);
+    StabMode mode = clip.stabDefault && project_ ? project_->stabDefault : clip.stab;
+    double smooth = project_ ? project_->stabSmooth : 1.0;
+    auto pl = player(src->item.id);
+    if (!pl) {
+        if (error) *error = error_;
+        return false;
+    }
+    bool changed = false;
+    if (!pl->frameAt(srcTime, changed)) {
+        if (error) *error = "Bild konnte nicht decodiert werden (" + src->item.name.toStdString() + ")";
+        return false;
+    }
+    render::Stitcher& st = stitcherFor(src, *pl);
+    st.upload(pl->frame(0), pl->frame(1), pl->sideBySide());
+    if (!ensureTarget(t, outW_, outH_)) return false;
+    render::View v;
+    v.width = outW_;
+    v.height = outH_;
+    v.hfovDeg = view.fov;
+    v.mirror = clip.mirror;
+    switch (view.kind) {
+    case ViewKind::Fisheye: v.projection = render::Projection::Fisheye; break;
+    case ViewKind::Stereographic: v.projection = render::Projection::Stereographic; break;
+    case ViewKind::Equirect: v.projection = render::Projection::Equirect; break;
+    default: v.projection = render::Projection::Flat;
+    }
+    if (stabilize_ && mode != StabMode::Off && src->stabilizable() && src->item.kind == MediaKind::DualFisheye) {
+        prepareStab(clip, src);
+        v.rigFromView = stabs_[clip.id]->rigFromViewAt(srcTime, view.yaw, view.pitch, view.roll);
+    } else {
+        v.rigFromView = Rig::worldToRig(src->item.adjust) * v360(view.yaw, view.pitch, view.roll);
+    }
+    render::ColorSettings cs;
+    cs.input = src->item.colorInput;
+    cs.output = output_;
+    cs.exposure = std::pow(2.0, clip.color.exposure);
+    cs.useLut = !src->item.lutPath.isEmpty() && !src->item.colorAuto;
+    cs.brightness = clip.color.brightness;
+    cs.contrast = clip.color.contrast;
+    cs.saturation = clip.color.saturation;
+    if (!st.render(v, cs, int(t.fbo))) {
+        if (error) *error = st.error();
+        return false;
+    }
+    (void)smooth;
+    return true;
+}
+
+FilmPosition Compositor::locate(double ft) const
+{
+    FilmPosition p;
+    if (!project_ || project_->clips.empty()) return p;
+    const auto& clips = project_->clips;
+    double t = 0;
+    for (size_t i = 0; i < clips.size(); ++i) {
+        double len = clips[i].outLength();
+        double overlapNext = 0;
+        if (i + 1 < clips.size() && clips[i].transition.type != "keiner")
+            overlapNext = std::min(clips[i].transition.duration, std::min(len, clips[i + 1].outLength()) / 2);
+        double end = t + len;
+        if (ft < end - overlapNext || i + 1 == clips.size()) {
+            p.clipIndex = int(i);
+            p.clipTime = std::clamp(ft - t, 0.0, len);
+            return p;
+        }
+        if (ft < end) {
+            // Übergang zu i+1
+            p.clipIndex = int(i);
+            p.clipTime = ft - t;
+            p.nextIndex = int(i + 1);
+            p.nextTime = ft - (end - overlapNext);
+            p.transition = overlapNext > 0 ? (ft - (end - overlapNext)) / overlapNext : 1.0;
+            p.transitionType = clips[i].transition.type;
+            return p;
+        }
+        t = end - overlapNext;
+    }
+    p.clipIndex = int(clips.size() - 1);
+    p.clipTime = clips.back().outLength();
+    return p;
+}
+
+static int blendType(const QString& t)
+{
+    if (t == "ueberblenden") return 1;
+    if (t == "schwarz") return 2;
+    if (t == "weiss") return 3;
+    if (t == "wischen-rechts") return 4;
+    if (t == "wischen-links") return 5;
+    if (t == "wischen-hoch") return 6;
+    if (t == "wischen-runter") return 7;
+    if (t == "zoom") return 8;
+    if (t == "kreis") return 9;
+    if (t == "schwenk") return 10;
+    return 0;
+}
+
+bool Compositor::blend(const Target& a, const Target& b, double progress, const QString& type)
+{
+    glBindTexture(GL_TEXTURE_2D, outTex_);
+    static int lastW = 0, lastH = 0;
+    if (lastW != outW_ || lastH != outH_) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16, outW_, outH_, 0, GL_RGBA, GL_UNSIGNED_SHORT, nullptr);
+        glBindFramebuffer(GL_FRAMEBUFFER, outFbo_);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, outTex_, 0);
+        lastW = outW_;
+        lastH = outH_;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, outFbo_);
+    glViewport(0, 0, outW_, outH_);
+    glUseProgram(blendProg_);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, a.tex);
+    glUniform1i(glGetUniformLocation(blendProg_, "uA"), 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, b.tex);
+    glUniform1i(glGetUniformLocation(blendProg_, "uB"), 1);
+    glUniform1f(glGetUniformLocation(blendProg_, "uP"), float(progress));
+    glUniform1f(glGetUniformLocation(blendProg_, "uAspect"), float(double(outW_) / std::max(1, outH_)));
+    glUniform1i(glGetUniformLocation(blendProg_, "uType"), blendType(type));
+    glBindVertexArray(vao_);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    return true;
+}
+
+bool Compositor::renderFilm(double filmTime, std::string* error)
+{
+    FilmPosition p = locate(filmTime);
+    if (p.clipIndex < 0) {
+        if (error) *error = "keine Clips";
+        return false;
+    }
+    const Clip& a = project_->clips[size_t(p.clipIndex)];
+    if (!renderInto(a_, a, p.clipTime, error)) return false;
+    if (p.nextIndex >= 0) {
+        const Clip& b = project_->clips[size_t(p.nextIndex)];
+        if (!renderInto(b_, b, p.nextTime, error)) return false;
+        return blend(a_, b_, p.transition, p.transitionType);
+    }
+    return blend(a_, a_, 1.0, "keiner");
+}
+
+bool Compositor::renderClip(size_t clipIndex, double clipTime, std::string* error)
+{
+    if (!project_ || clipIndex >= project_->clips.size()) return false;
+    if (!renderInto(a_, project_->clips[clipIndex], clipTime, error)) return false;
+    return blend(a_, a_, 1.0, "keiner");
+}
+
+bool Compositor::renderMedia(const QString& mediaId, double srcTime, const ViewState& view, bool stab, std::string* error)
+{
+    auto src = source(mediaId);
+    if (!src) {
+        if (error) *error = error_;
+        return false;
+    }
+    StabMode mode = project_ ? project_->stabDefault : StabMode::HorizonFollow;
+    ColorAdjust ca;
+    if (!renderSourceInto(a_, src, srcTime, view, stab && stabilize_, mode, ca, false, project_ ? project_->stabSmooth : 1.0, error)) return false;
+    return blend(a_, a_, 1.0, "keiner");
+}
+
+bool Compositor::readPixels16(std::vector<uint16_t>& out)
+{
+    glBindFramebuffer(GL_FRAMEBUFFER, outFbo_);
+    std::vector<uint16_t> tmp(size_t(outW_) * outH_ * 3);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, outW_, outH_, GL_RGB, GL_UNSIGNED_SHORT, tmp.data());
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    out.resize(tmp.size());
+    size_t row = size_t(outW_) * 3;
+    for (int y = 0; y < outH_; ++y) std::memcpy(out.data() + size_t(y) * row, tmp.data() + size_t(outH_ - 1 - y) * row, row * 2);
+    return true;
+}
+
+bool Compositor::readPixels8(std::vector<uint8_t>& out)
+{
+    glBindFramebuffer(GL_FRAMEBUFFER, outFbo_);
+    std::vector<uint8_t> tmp(size_t(outW_) * outH_ * 3);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, outW_, outH_, GL_RGB, GL_UNSIGNED_BYTE, tmp.data());
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    out.resize(tmp.size());
+    size_t row = size_t(outW_) * 3;
+    for (int y = 0; y < outH_; ++y) std::memcpy(out.data() + size_t(y) * row, tmp.data() + size_t(outH_ - 1 - y) * row, row);
+    return true;
+}
+
+} // namespace va::engine

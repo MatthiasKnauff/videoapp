@@ -49,12 +49,15 @@ std::vector<EncoderInfo> probeEncoders()
             continue;
         }
         AVCodecContext* cc = avcodec_alloc_context3(c);
+        AVDictionary* popts = nullptr;
+        if (std::string(name).find("x26") != std::string::npos) av_dict_set(&popts, std::string(name) == "libx265" ? "x265-params" : "x264-params", "log-level=none", 0);
         cc->width = 256;
         cc->height = 144;
         cc->time_base = { 1, 30 };
         cc->framerate = { 30, 1 };
         cc->pix_fmt = supportsPixFmt(c, AV_PIX_FMT_YUV420P) ? AV_PIX_FMT_YUV420P : (supportsPixFmt(c, AV_PIX_FMT_NV12) ? AV_PIX_FMT_NV12 : AV_PIX_FMT_P010);
-        int r = avcodec_open2(cc, c, nullptr);
+        int r = avcodec_open2(cc, c, &popts);
+        av_dict_free(&popts);
         if (r == 0) {
             // echtes Bild encodieren, damit Treiberfehler sichtbar werden
             AVFrame* f = av_frame_alloc();
@@ -164,8 +167,9 @@ bool Encoder::openVideo(const std::string& name, std::string& err)
         av_dict_set(&opts, "preset", "medium", 0);
         if (s_.bitrateMbps > 0) cc->bit_rate = int64_t(s_.bitrateMbps) * 1000000;
         else av_dict_set_int(&opts, "crf", s_.quality, 0);
+        if (name == "libx264") av_dict_set(&opts, "x264-params", "log-level=none", 0);
         if (name == "libx265") {
-            std::string params = "repeat-headers=1";
+            std::string params = "repeat-headers=1:log-level=none";
             if (s_.transfer == Transfer::PQ) {
                 char md[256];
                 std::snprintf(md, sizeof md, ":hdr-opt=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(%lld,%lld):max-cll=%d,%d",
@@ -372,6 +376,22 @@ bool Encoder::pushVideoRgb8(const uint8_t* data, size_t strideBytes, bool rgba)
     av_frame_make_writable(vframe_);
     const uint8_t* sd[1] = { data };
     int sl[1] = { int(strideBytes) };
+    sws_scale(sws_, sd, sl, 0, s_.height, vframe_->data, vframe_->linesize);
+    vframe_->pts = vcount_++;
+    return sendVideo(vframe_);
+}
+
+bool Encoder::pushVideoYuv420(const uint8_t* y, int strideY, const uint8_t* u, const uint8_t* v, int strideC)
+{
+    if (!vc_) return false;
+    sws_ = sws_getCachedContext(sws_, s_.width, s_.height, AV_PIX_FMT_YUV420P, s_.width, s_.height, vc_->pix_fmt, SWS_POINT, nullptr, nullptr, nullptr);
+    if (!sws_) {
+        error_ = "Pixelformat nicht umwandelbar";
+        return false;
+    }
+    av_frame_make_writable(vframe_);
+    const uint8_t* sd[3] = { y, u, v };
+    int sl[3] = { strideY, strideC, strideC };
     sws_scale(sws_, sd, sl, 0, s_.height, vframe_->data, vframe_->linesize);
     vframe_->pts = vcount_++;
     return sendVideo(vframe_);

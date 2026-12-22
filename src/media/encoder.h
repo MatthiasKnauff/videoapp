@@ -53,6 +53,8 @@ public:
     bool pushVideoRgb16(const uint16_t* data, size_t strideBytes, bool rgba);
     /// RGB(A) 8 Bit je Kanal.
     bool pushVideoRgb8(const uint8_t* data, size_t strideBytes, bool rgba);
+    /// Planar YUV 4:2:0, 8 Bit (Stride in Bytes).
+    bool pushVideoYuv420(const uint8_t* y, int strideY, const uint8_t* u, const uint8_t* v, int strideC);
     /// Ton, interleaved float (−1..1), Kanalzahl wie in den Einstellungen.
     bool pushAudio(const float* interleaved, size_t frames);
     bool finish();

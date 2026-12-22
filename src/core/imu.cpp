@@ -31,8 +31,10 @@ dmat3 AttitudeTrack::djiBodyToRig()
 
 dmat3 AttitudeTrack::instaRawToRig()
 {
-    // Rig = (z_raw, −x_raw, −y_raw): Spalten = Bild von raw x, raw y, raw z
-    return dmat3(dvec3(0, -1, 0), dvec3(0, 0, -1), dvec3(1, 0, 0));
+    // Rig = (−z_raw, x_raw, −y_raw): raw y zeigt entgegen der Achse von Objektiv 0, raw x (Kamera-Oberseite)
+    // ist im Bild von Objektiv 0 "unten", raw z ist im Bild "links". Spalten = Bild von raw x, raw y, raw z.
+    // An der X4-Aufnahme geprüft (Baumstämme stehen im stabilisierten Bild senkrecht).
+    return dmat3(dvec3(0, 1, 0), dvec3(0, 0, -1), dvec3(-1, 0, 0));
 }
 
 AttitudeTrack AttitudeTrack::fromDji(const std::vector<dji::Frame>& frames, double rateHz, const dmat3& bodyToRig)

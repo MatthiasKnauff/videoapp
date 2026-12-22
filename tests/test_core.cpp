@@ -289,6 +289,10 @@ private slots:
         double cam3 = double(*f.meta.firstFrameTimestampUs) + 3e6;
         dvec3 z0 = t.matAt(cam3) * dvec3(0, 0, 1);
         QVERIFY2(z0.y < -0.9, qPrintable(QString::number(z0.y)));
+        // Bei 0,5 s wurde die Kamera seitlich gehalten (Objektive waagerecht); im Bild von Objektiv 0 (Spur 1) ist der Himmel oben,
+        // die Bäume lehnen leicht nach links: Welt-oben ≈ Bild-oben, etwas nach links (−x, −y)
+        dvec3 upRig = glm::transpose(t.matAt(double(*f.meta.firstFrameTimestampUs) + 0.5e6)) * dvec3(0, -1, 0);
+        QVERIFY2(upRig.x < -0.2 && upRig.y < -0.7, qPrintable(QString("%1 %2 %3").arg(upRig.x).arg(upRig.y).arg(upRig.z)));
     }
 };
 

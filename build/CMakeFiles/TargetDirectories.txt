@@ -19,6 +19,12 @@
 /home/claude/videoapp/build/src/render/CMakeFiles/rebuild_cache.dir
 /home/claude/videoapp/build/src/render/CMakeFiles/varender_autogen_timestamp_deps.dir
 /home/claude/videoapp/build/src/render/CMakeFiles/varender_autogen.dir
+/home/claude/videoapp/build/src/engine/CMakeFiles/vaengine.dir
+/home/claude/videoapp/build/src/engine/CMakeFiles/test.dir
+/home/claude/videoapp/build/src/engine/CMakeFiles/edit_cache.dir
+/home/claude/videoapp/build/src/engine/CMakeFiles/rebuild_cache.dir
+/home/claude/videoapp/build/src/engine/CMakeFiles/vaengine_autogen_timestamp_deps.dir
+/home/claude/videoapp/build/src/engine/CMakeFiles/vaengine_autogen.dir
 /home/claude/videoapp/build/src/app/CMakeFiles/videoapp.dir
 /home/claude/videoapp/build/src/app/CMakeFiles/test.dir
 /home/claude/videoapp/build/src/app/CMakeFiles/edit_cache.dir
@@ -34,6 +40,7 @@
 /home/claude/videoapp/build/tests/CMakeFiles/test_core.dir
 /home/claude/videoapp/build/tests/CMakeFiles/test_media.dir
 /home/claude/videoapp/build/tests/CMakeFiles/test_render.dir
+/home/claude/videoapp/build/tests/CMakeFiles/imu_probe.dir
 /home/claude/videoapp/build/tests/CMakeFiles/test.dir
 /home/claude/videoapp/build/tests/CMakeFiles/edit_cache.dir
 /home/claude/videoapp/build/tests/CMakeFiles/rebuild_cache.dir
@@ -43,3 +50,5 @@
 /home/claude/videoapp/build/tests/CMakeFiles/test_media_autogen.dir
 /home/claude/videoapp/build/tests/CMakeFiles/test_render_autogen_timestamp_deps.dir
 /home/claude/videoapp/build/tests/CMakeFiles/test_render_autogen.dir
+/home/claude/videoapp/build/tests/CMakeFiles/imu_probe_autogen_timestamp_deps.dir
+/home/claude/videoapp/build/tests/CMakeFiles/imu_probe_autogen.dir

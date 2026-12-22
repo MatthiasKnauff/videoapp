@@ -75,7 +75,8 @@ uniform vec2 uOff0, uOff1; // Pixelversatz des Objektivbilds in der Textur (side
 uniform float uYuvScale;
 uniform int uRange, uMatrix;
 uniform float uGain0, uGain1, uBlend, uMaxTheta0, uMaxTheta1, uExposure;
-uniform int uIn, uOut, uUseLut;
+uniform int uIn, uOut, uUseLut, uMirror;
+uniform float uFov, uAspect, uBright, uContrast, uSat;
 
 // Catmull-Rom über 4 bilineare Abtastungen
 vec4 bicubic(sampler2D t, vec2 uv, vec2 texSize) {
@@ -140,13 +141,23 @@ vec3 sampleLens(int i, vec3 dRig, out float w, out float theta) {
 }
 
 void main() {
+  vec2 ndc = vec2(vUv.x * 2.0 - 1.0, -(vUv.y * 2.0 - 1.0));
+  if (uMirror == 1) ndc.x = -ndc.x;
   vec3 dView;
   if (uProj == 1) {
-    float lon = (vUv.x * 2.0 - 1.0) * 3.14159265;
-    float lat = (vUv.y - 0.5) * 3.14159265; // GL: unten = 0 → lat negativ unten
+    float lon = ndc.x * 3.14159265;
+    float lat = -ndc.y * 1.57079633;
     dView = vec3(sin(lon) * cos(lat), -sin(lat), cos(lon) * cos(lat));
+  } else if (uProj == 2 || uProj == 3) {
+    // Fisheye (Radius ∝ Winkel) bzw. stereografisch (Little Planet); Rand horizontal = uFov/2
+    vec2 q = vec2(ndc.x, ndc.y / uAspect);
+    float r = length(q);
+    float th = (uProj == 2) ? r * uFov * 0.5 : 2.0 * atan(r * tan(uFov * 0.25));
+    if (th > 3.14159265) { fragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+    vec2 dir = r > 1e-6 ? q / r : vec2(0.0);
+    dView = vec3(sin(th) * dir.x, sin(th) * dir.y, cos(th));
   } else {
-    dView = normalize(vec3((vUv.x * 2.0 - 1.0) * uTanHalf.x, -(vUv.y * 2.0 - 1.0) * uTanHalf.y, 1.0));
+    dView = normalize(vec3(ndc.x * uTanHalf.x, ndc.y * uTanHalf.y, 1.0));
   }
   vec3 dRig = uRigFromView * dView;
   float w0, w1, t0, t1;
@@ -169,6 +180,60 @@ void main() {
     vec3 lin = (w0 * lin0 + w1 * lin1) / ws;
     outc = encodeOutput(lin, uOut, uExposure);
   }
+  // Regler: Helligkeit, Kontrast, Sättigung (auf dem Ausgabebild)
+  float l = dot(outc, vec3(0.2627, 0.6780, 0.0593));
+  outc = mix(vec3(l), outc, uSat);
+  outc = (outc - 0.5) * uContrast + 0.5 + uBright;
+  fragColor = vec4(clamp(outc, 0.0, 1.0), 1.0);
+}
+)GLSL";
+
+static const char* FRAG_SINGLE = R"GLSL(
+uniform int uSingle;   // 0 Rundumbild, 1 flach
+uniform vec2 uPan;
+uniform float uZoom, uRollRad;
+vec3 fetchYuv(sampler2D Y, sampler2D U, sampler2D V, vec2 uv) {
+  float y = bicubic(Y, uv, uTexPx).r * uYuvScale;
+  float u = texture(U, uv).r * uYuvScale;
+  float v = texture(V, uv).r * uYuvScale;
+  return yuvToRgb(y, u, v);
+}
+void main() {
+  vec2 ndc = vec2(vUv.x * 2.0 - 1.0, -(vUv.y * 2.0 - 1.0));
+  if (uMirror == 1) ndc.x = -ndc.x;
+  vec2 uv;
+  if (uSingle == 0) {
+    vec3 dView;
+    if (uProj == 1) {
+      float lon = ndc.x * 3.14159265; float lat = -ndc.y * 1.57079633;
+      dView = vec3(sin(lon) * cos(lat), -sin(lat), cos(lon) * cos(lat));
+    } else if (uProj == 2 || uProj == 3) {
+      vec2 q = vec2(ndc.x, ndc.y / uAspect);
+      float r = length(q);
+      float th = (uProj == 2) ? r * uFov * 0.5 : 2.0 * atan(r * tan(uFov * 0.25));
+      if (th > 3.14159265) { fragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+      vec2 dir = r > 1e-6 ? q / r : vec2(0.0);
+      dView = vec3(sin(th) * dir.x, sin(th) * dir.y, cos(th));
+    } else {
+      dView = normalize(vec3(ndc.x * uTanHalf.x, ndc.y * uTanHalf.y, 1.0));
+    }
+    vec3 d = uRigFromView * dView;
+    float lon = atan(d.x, d.z);
+    float lat = asin(clamp(-d.y, -1.0, 1.0));
+    uv = vec2(lon / 6.28318531 + 0.5, 0.5 - lat / 3.14159265);
+  } else {
+    float cr = cos(uRollRad), sr = sin(uRollRad);
+    vec2 r = vec2(ndc.x * cr - ndc.y * sr, ndc.x * sr + ndc.y * cr);
+    uv = vec2(0.5 + r.x * 0.5 * uZoom + uPan.x, 0.5 - r.y * 0.5 * uZoom + uPan.y);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { fragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  }
+  vec3 c = fetchYuv(uY0, uU0, uV0, uv);
+  vec3 outc;
+  if (uUseLut == 1) outc = texture(uLut, c).rgb;
+  else outc = encodeOutput(decodeInput(c, uIn) * uGain0, uOut, uExposure);
+  float l = dot(outc, vec3(0.2627, 0.6780, 0.0593));
+  outc = mix(vec3(l), outc, uSat);
+  outc = (outc - 0.5) * uContrast + 0.5 + uBright;
   fragColor = vec4(clamp(outc, 0.0, 1.0), 1.0);
 }
 )GLSL";
@@ -319,8 +384,58 @@ void Stitcher::buildMask(int which, const Rig& rig, const Adjust& adj)
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, N, N, 0, GL_RED, GL_UNSIGNED_BYTE, m.data());
 }
 
+bool Stitcher::compileSingle()
+{
+    std::ostringstream src;
+    src << FRAG_HEAD << color::glsl() << FRAG_SINGLE;
+    fragSrc_ = src.str();
+    std::string log;
+    GLuint vs = compileShader(this, GL_VERTEX_SHADER, VERT, log);
+    GLuint fs = vs ? compileShader(this, GL_FRAGMENT_SHADER, fragSrc_, log) : 0;
+    if (!vs || !fs) {
+        error_ = "Shader (einfache Quelle): " + log;
+        if (vs) glDeleteShader(vs);
+        return false;
+    }
+    GLuint p = glCreateProgram();
+    glAttachShader(p, vs);
+    glAttachShader(p, fs);
+    glLinkProgram(p);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    GLint ok = 0;
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        error_ = "Shader-Link (einfache Quelle)";
+        glDeleteProgram(p);
+        return false;
+    }
+    if (prog_) glDeleteProgram(prog_);
+    prog_ = p;
+    return true;
+}
+
+bool Stitcher::setSingle(SingleKind kind, int w, int h, std::string* error)
+{
+    if (!ready_) {
+        if (error) *error = "Renderer nicht bereit";
+        return false;
+    }
+    single_ = kind == SingleKind::Equirect ? 0 : 1;
+    trackW_ = w;
+    trackH_ = h;
+    rig_ = Rig::ideal(w, 200);
+    adj_ = Adjust {};
+    if (!compileSingle()) {
+        if (error) *error = error_;
+        return false;
+    }
+    return true;
+}
+
 bool Stitcher::setRig(const Rig& rig, const Adjust& adj, int trackW, int trackH, std::string* error)
 {
+    single_ = -1;
     if (!ready_ || rig.lenses.size() < 2) {
         if (error) *error = "Renderer nicht bereit";
         return false;
@@ -357,9 +472,14 @@ void Stitcher::uploadPlane(GLuint tex, const uint8_t* data, int w, int h, int bp
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 }
 
-bool Stitcher::upload(const media::Frame& a, const media::Frame& b, bool sideBySide)
+bool Stitcher::upload(const media::Frame& a0, const media::Frame& b0, bool sideBySide)
 {
-    if (!ready_ || a.empty()) return false;
+    if (!ready_ || a0.empty()) return false;
+    // Textur 0 gehört zu Kalibrier-Objektiv 0 – das kann auf Spur 1 liegen (Insta360: pano_record_multi_track_order)
+    bool swap = !sideBySide && rig_.lenses.size() >= 2 && rig_.lenses[0].track == 1;
+    const media::Frame& a = swap ? b0 : a0;
+    const media::Frame& b = swap ? a0 : b0;
+    if (a.empty()) return false;
     sbs_ = sideBySide;
     texW_ = a.width;
     texH_ = a.height;
@@ -459,9 +579,20 @@ bool Stitcher::render(const View& view, const ColorSettings& cs, int targetFbo)
     dmat3 id(1.0);
     setMat3(this, U("uRot0"), rig_.worldToLens(0, adj_, id));
     setMat3(this, U("uRot1"), rig_.worldToLens(1, adj_, id));
-    glUniform1i(U("uProj"), view.projection == Projection::Equirect ? 1 : 0);
-    double th = std::tan(view.hfovDeg * D2R / 2);
+    int proj = 0;
+    if (view.projection == Projection::Equirect) proj = 1;
+    else if (view.projection == Projection::Fisheye) proj = 2;
+    else if (view.projection == Projection::Stereographic) proj = 3;
+    glUniform1i(U("uProj"), proj);
+    double hf = std::clamp(view.hfovDeg, 1.0, view.projection == Projection::Flat ? 160.0 : 360.0);
+    double th = std::tan(hf * D2R / 2);
     glUniform2f(U("uTanHalf"), float(th), float(th * h / std::max(1, w)));
+    glUniform1f(U("uFov"), float(hf * D2R));
+    glUniform1f(U("uAspect"), float(double(w) / std::max(1, h)));
+    glUniform1i(U("uMirror"), view.mirror ? 1 : 0);
+    glUniform1f(U("uBright"), float(cs.brightness));
+    glUniform1f(U("uContrast"), float(cs.contrast));
+    glUniform1f(U("uSat"), float(cs.saturation));
     // Objektivbild = ganze Spur, bei side-by-side die linke/rechte Hälfte der Textur
     double lensW = trackW_;
     glUniform2f(U("uTexPx"), float(texW_), float(texH_));
@@ -481,6 +612,15 @@ bool Stitcher::render(const View& view, const ColorSettings& cs, int targetFbo)
     glUniform1i(U("uIn"), color::inputCode(cs.input));
     glUniform1i(U("uOut"), color::outputCode(cs.output));
     glUniform1i(U("uUseLut"), cs.useLut && lut_ ? 1 : 0);
+    if (single_ >= 0) {
+        glUniform1i(U("uSingle"), single_);
+        // flache Quelle: Blickwinkel als Zoom/Schwenk im Bild (90° = ganzes Bild)
+        double yaw, pitch, roll;
+        std::tie(yaw, pitch, roll) = toV360(view.rigFromView);
+        glUniform2f(U("uPan"), float(std::clamp(yaw / 180.0, -0.5, 0.5)), float(std::clamp(-pitch / 180.0, -0.5, 0.5)));
+        glUniform1f(U("uZoom"), float(std::clamp(hf / 90.0, 0.1, 1.0)));
+        glUniform1f(U("uRollRad"), float(roll * D2R));
+    }
     glBindVertexArray(vao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);

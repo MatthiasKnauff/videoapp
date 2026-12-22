@@ -7,6 +7,7 @@
 subdirs("src/core")
 subdirs("src/media")
 subdirs("src/render")
+subdirs("src/engine")
 subdirs("src/app")
 subdirs("src/cli")
 subdirs("tests")

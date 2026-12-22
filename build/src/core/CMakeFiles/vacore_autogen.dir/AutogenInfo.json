@@ -47,6 +47,12 @@
 			null
 		],
 		[
+			"/home/claude/videoapp/src/core/project.h",
+			"Mu",
+			"EWIEGA46WW/moc_project.cpp",
+			null
+		],
+		[
 			"/home/claude/videoapp/src/core/rig.h",
 			"Mu",
 			"EWIEGA46WW/moc_rig.cpp",
@@ -122,6 +128,7 @@
 		[ "/home/claude/videoapp/src/core/insta.cpp", "Mu", null ],
 		[ "/home/claude/videoapp/src/core/lens.cpp", "Mu", null ],
 		[ "/home/claude/videoapp/src/core/pb.cpp", "Mu", null ],
+		[ "/home/claude/videoapp/src/core/project.cpp", "Mu", null ],
 		[ "/home/claude/videoapp/src/core/rig.cpp", "Mu", null ],
 		[ "/home/claude/videoapp/src/core/stabilize.cpp", "Mu", null ]
 	],

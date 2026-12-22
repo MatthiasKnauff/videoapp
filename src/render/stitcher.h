@@ -34,13 +34,16 @@ private:
     std::string renderer_;
 };
 
-enum class Projection { Flat, Equirect };
+enum class Projection { Flat, Equirect, Fisheye, Stereographic };
+/// Quellen mit einer Spur: fertiges Rundumbild (Equirect) oder flaches Video.
+enum class SingleKind { Equirect, Flat };
 
 struct View {
     Projection projection = Projection::Flat;
     int width = 1920, height = 1080;
-    double hfovDeg = 90;            // flach: horizontales Sichtfeld
+    double hfovDeg = 90;            // horizontales Sichtfeld (flach bis ~150°, Fisheye/Planet bis 360°)
     dmat3 rigFromView = dmat3(1.0); // Ansicht → Rig (aus Stabilizer bzw. Blickrichtung)
+    bool mirror = false;
 };
 
 struct ColorSettings {
@@ -48,6 +51,7 @@ struct ColorSettings {
     color::Output output = color::Output::SDR;
     double exposure = 1.0;
     bool useLut = false;            // 3D-LUT statt eingebauter Umrechnung (Quelle → Ziel direkt)
+    double brightness = 0, contrast = 1, saturation = 1; // Regler auf dem Ausgabebild
 };
 
 /// Ein Objektivbild (planar YUV) wie vom Decoder.
@@ -65,6 +69,8 @@ public:
     /// Rig (Linsenmodelle, Lagen) festlegen; kompiliert den Shader neu. lensW/lensH: Größe eines Objektivbilds in Pixeln
     /// (bei side-by-side die halbe Spurbreite).
     bool setRig(const Rig& rig, const Adjust& adj, int lensW, int lensH, std::string* error = nullptr);
+    /// Quelle mit einer Spur (Rundumbild oder flaches Video) statt Rig.
+    bool setSingle(SingleKind kind, int w, int h, std::string* error = nullptr);
     /// Objektivbilder hochladen (je Objektiv ein Bild der zugehörigen Spur; bei side-by-side gleiche Quelle).
     bool upload(const media::Frame& lens0, const media::Frame& lens1, bool sideBySide = false);
     /// 3D-LUT laden (.cube) für ColorSettings::useLut.
@@ -86,6 +92,8 @@ private:
     void uploadPlane(GLuint tex, const uint8_t* data, int w, int h, int bytesPerSample, int stride);
     void buildMask(int which, const Rig& rig, const Adjust& adj);
     bool compile(const Rig& rig, const Adjust& adj);
+    bool compileSingle();
+    int single_ = -1;               // -1 = Rig, 0 = Equirect, 1 = Flat
 
     GLuint prog_ = 0, vao_ = 0, fbo_ = 0, outTex_ = 0, lut_ = 0;
     GLuint tex_[2][3] { { 0, 0, 0 }, { 0, 0, 0 } };

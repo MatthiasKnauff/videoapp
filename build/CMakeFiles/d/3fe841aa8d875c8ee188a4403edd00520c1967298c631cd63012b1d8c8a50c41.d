@@ -12,6 +12,8 @@ src/core/vacore_autogen/timestamp: \
   /home/claude/videoapp/src/core/lens.h \
   /home/claude/videoapp/src/core/pb.cpp \
   /home/claude/videoapp/src/core/pb.h \
+  /home/claude/videoapp/src/core/project.cpp \
+  /home/claude/videoapp/src/core/project.h \
   /home/claude/videoapp/src/core/rig.cpp \
   /home/claude/videoapp/src/core/rig.h \
   /home/claude/videoapp/src/core/stabilize.cpp \
