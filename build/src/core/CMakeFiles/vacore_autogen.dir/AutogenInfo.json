@@ -11,6 +11,12 @@
 	"HEADERS" : 
 	[
 		[
+			"/home/claude/videoapp/src/core/color.h",
+			"Mu",
+			"EWIEGA46WW/moc_color.cpp",
+			null
+		],
+		[
 			"/home/claude/videoapp/src/core/dji.h",
 			"Mu",
 			"EWIEGA46WW/moc_dji.cpp",
@@ -110,6 +116,7 @@
 	"SETTINGS_FILE" : "/home/claude/videoapp/build/src/core/CMakeFiles/vacore_autogen.dir/AutogenUsed.txt",
 	"SOURCES" : 
 	[
+		[ "/home/claude/videoapp/src/core/color.cpp", "Mu", null ],
 		[ "/home/claude/videoapp/src/core/dji.cpp", "Mu", null ],
 		[ "/home/claude/videoapp/src/core/imu.cpp", "Mu", null ],
 		[ "/home/claude/videoapp/src/core/insta.cpp", "Mu", null ],

@@ -21,7 +21,7 @@ Rig Rig::ideal(double size, double fovDeg)
 
 dmat3 Rig::worldToRig(const Adjust& a)
 {
-    dmat3 base = a.flat ? rotX(90 * D2R) : dmat3(1.0);
+    dmat3 base = a.flat ? rotX(-90 * D2R) : dmat3(1.0); // Welt-oben → Rig-z (Objektiv 0 schaut nach oben)
     return base * v360(a.heading, a.levelPitch, a.levelRoll);
 }
 

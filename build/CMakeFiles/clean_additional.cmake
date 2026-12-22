@@ -22,7 +22,10 @@ if("${CONFIG}" STREQUAL "" OR "${CONFIG}" STREQUAL "Release")
   "tests/CMakeFiles/test_core_autogen.dir/ParseCache.txt"
   "tests/CMakeFiles/test_media_autogen.dir/AutogenUsed.txt"
   "tests/CMakeFiles/test_media_autogen.dir/ParseCache.txt"
+  "tests/CMakeFiles/test_render_autogen.dir/AutogenUsed.txt"
+  "tests/CMakeFiles/test_render_autogen.dir/ParseCache.txt"
   "tests/test_core_autogen"
   "tests/test_media_autogen"
+  "tests/test_render_autogen"
   )
 endif()

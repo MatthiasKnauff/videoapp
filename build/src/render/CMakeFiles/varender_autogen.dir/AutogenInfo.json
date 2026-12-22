@@ -8,7 +8,15 @@
 	"CMAKE_SOURCE_DIR" : "/home/claude/videoapp",
 	"DEP_FILE" : "/home/claude/videoapp/build/src/render/varender_autogen/deps",
 	"DEP_FILE_RULE_NAME" : "varender_autogen/timestamp",
-	"HEADERS" : [],
+	"HEADERS" : 
+	[
+		[
+			"/home/claude/videoapp/src/render/stitcher.h",
+			"Mu",
+			"EWIEGA46WW/moc_stitcher.cpp",
+			null
+		]
+	],
 	"HEADER_EXTENSIONS" : [ "h", "hh", "h++", "hm", "hpp", "hxx", "in", "txx" ],
 	"INCLUDE_DIR" : "/home/claude/videoapp/build/src/render/varender_autogen/include",
 	"MOC_COMPILATION_FILE" : "/home/claude/videoapp/build/src/render/varender_autogen/mocs_compilation.cpp",
@@ -24,18 +32,19 @@
 	[
 		"/home/claude/videoapp/src",
 		"/home/claude/videoapp/src",
+		"/home/claude/videoapp/src",
 		"/usr/include/x86_64-linux-gnu/qt6/QtCore",
 		"/usr/include/x86_64-linux-gnu/qt6",
 		"/usr/lib/x86_64-linux-gnu/qt6/mkspecs/linux-g++",
 		"/usr/include/x86_64-linux-gnu/qt6/QtGui",
 		"/usr/include/x86_64-linux-gnu/qt6/QtOpenGL",
 		"/usr/include",
+		"/usr/include/x86_64-linux-gnu",
 		"/usr/include/c++/13",
 		"/usr/include/x86_64-linux-gnu/c++/13",
 		"/usr/include/c++/13/backward",
 		"/usr/lib/gcc/x86_64-linux-gnu/13/include",
-		"/usr/local/include",
-		"/usr/include/x86_64-linux-gnu"
+		"/usr/local/include"
 	],
 	"MOC_MACRO_NAMES" : 
 	[
@@ -69,7 +78,7 @@
 	"SETTINGS_FILE" : "/home/claude/videoapp/build/src/render/CMakeFiles/varender_autogen.dir/AutogenUsed.txt",
 	"SOURCES" : 
 	[
-		[ "/home/claude/videoapp/src/render/render.cpp", "Mu", null ]
+		[ "/home/claude/videoapp/src/render/stitcher.cpp", "Mu", null ]
 	],
 	"VERBOSITY" : 0
 }

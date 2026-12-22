@@ -1,5 +1,7 @@
 vacore_autogen/timestamp: \
 	/home/claude/videoapp/src/core/CMakeLists.txt \
+	/home/claude/videoapp/src/core/color.cpp \
+	/home/claude/videoapp/src/core/color.h \
 	/home/claude/videoapp/src/core/dji.cpp \
 	/home/claude/videoapp/src/core/dji.h \
 	/home/claude/videoapp/src/core/imu.cpp \

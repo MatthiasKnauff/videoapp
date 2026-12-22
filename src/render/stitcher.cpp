@@ -1,0 +1,520 @@
+#include "stitcher.h"
+#include <QOffscreenSurface>
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
+#include <QSurfaceFormat>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <sstream>
+
+namespace va::render {
+
+// ------------------------------------------------------------ OffscreenGl
+
+OffscreenGl::OffscreenGl() = default;
+OffscreenGl::~OffscreenGl()
+{
+    if (ctx_) ctx_->doneCurrent();
+    ctx_.reset();
+    surf_.reset();
+}
+
+bool OffscreenGl::create(std::string* error)
+{
+    QSurfaceFormat f;
+    f.setRenderableType(QSurfaceFormat::OpenGL);
+    f.setProfile(QSurfaceFormat::CoreProfile);
+    f.setVersion(3, 3);
+    ctx_ = std::make_unique<QOpenGLContext>();
+    ctx_->setFormat(f);
+    if (!ctx_->create()) {
+        if (error) *error = "OpenGL-Kontext (3.3 Core) konnte nicht erzeugt werden";
+        ctx_.reset();
+        return false;
+    }
+    surf_ = std::make_unique<QOffscreenSurface>();
+    surf_->setFormat(ctx_->format());
+    surf_->create();
+    if (!ctx_->makeCurrent(surf_.get())) {
+        if (error) *error = "OpenGL-Kontext konnte nicht aktiviert werden";
+        return false;
+    }
+    auto* fn = ctx_->functions();
+    const GLubyte* r = fn->glGetString(GL_RENDERER);
+    const GLubyte* v = fn->glGetString(GL_VERSION);
+    renderer_ = std::string(r ? reinterpret_cast<const char*>(r) : "?") + " (" + (v ? reinterpret_cast<const char*>(v) : "?") + ")";
+    return true;
+}
+
+bool OffscreenGl::makeCurrent() { return ctx_ && surf_ && ctx_->makeCurrent(surf_.get()); }
+void OffscreenGl::doneCurrent() { if (ctx_) ctx_->doneCurrent(); }
+
+// ------------------------------------------------------------ Shader
+
+static const char* VERT = R"GLSL(#version 330 core
+out vec2 vUv;
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  vUv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)GLSL";
+
+static const char* FRAG_HEAD = R"GLSL(#version 330 core
+in vec2 vUv;
+out vec4 fragColor;
+uniform sampler2D uY0, uU0, uV0, uY1, uU1, uV1, uM0, uM1;
+uniform sampler3D uLut;
+uniform mat3 uRigFromView, uRot0, uRot1;
+uniform int uProj;
+uniform vec2 uTanHalf;
+uniform vec2 uTexPx;       // Größe der Y-Textur in Pixeln
+uniform vec2 uLensPx;      // Größe eines Objektivbilds in Pixeln
+uniform vec2 uOff0, uOff1; // Pixelversatz des Objektivbilds in der Textur (side-by-side)
+uniform float uYuvScale;
+uniform int uRange, uMatrix;
+uniform float uGain0, uGain1, uBlend, uMaxTheta0, uMaxTheta1, uExposure;
+uniform int uIn, uOut, uUseLut;
+
+// Catmull-Rom über 4 bilineare Abtastungen
+vec4 bicubic(sampler2D t, vec2 uv, vec2 texSize) {
+  vec2 pos = uv * texSize - 0.5;
+  vec2 f = fract(pos);
+  vec2 tc = pos - f + 0.5;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+  vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+  vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+  vec2 w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 w12 = w1 + w2;
+  vec2 off12 = w2 / w12;
+  vec2 tc0 = (tc - 1.0) / texSize;
+  vec2 tc3 = (tc + 2.0) / texSize;
+  vec2 tc12 = (tc + off12) / texSize;
+  vec4 c = texture(t, vec2(tc0.x, tc0.y)) * w0.x * w0.y
+         + texture(t, vec2(tc12.x, tc0.y)) * w12.x * w0.y
+         + texture(t, vec2(tc3.x, tc0.y)) * w3.x * w0.y
+         + texture(t, vec2(tc0.x, tc12.y)) * w0.x * w12.y
+         + texture(t, vec2(tc12.x, tc12.y)) * w12.x * w12.y
+         + texture(t, vec2(tc3.x, tc12.y)) * w3.x * w12.y
+         + texture(t, vec2(tc0.x, tc3.y)) * w0.x * w3.y
+         + texture(t, vec2(tc12.x, tc3.y)) * w12.x * w3.y
+         + texture(t, vec2(tc3.x, tc3.y)) * w3.x * w3.y;
+  return c;
+}
+
+vec3 yuvToRgb(float y, float u, float v) {
+  if (uRange == 0) { y = (y - 16.0 / 255.0) * (255.0 / 219.0); u = (u - 128.0 / 255.0) * (255.0 / 224.0); v = (v - 128.0 / 255.0) * (255.0 / 224.0); }
+  else { u -= 0.5; v -= 0.5; }
+  vec3 rgb;
+  if (uMatrix == 1) rgb = vec3(y + 1.4746 * v, y - 0.16455 * u - 0.57135 * v, y + 1.8814 * u);
+  else rgb = vec3(y + 1.5748 * v, y - 0.1873 * u - 0.4681 * v, y + 1.8556 * u);
+  return clamp(rgb, 0.0, 1.0);
+}
+)GLSL";
+
+static const char* FRAG_MAIN = R"GLSL(
+vec3 fetchYuv(sampler2D Y, sampler2D U, sampler2D V, vec2 uv) {
+  float y = bicubic(Y, uv, uTexPx).r * uYuvScale;
+  float u = texture(U, uv).r * uYuvScale;
+  float v = texture(V, uv).r * uYuvScale;
+  return yuvToRgb(y, u, v);
+}
+
+vec3 sampleLens(int i, vec3 dRig, out float w, out float theta) {
+  vec3 dl = (i == 0 ? uRot0 : uRot1) * dRig;
+  vec3 p = (i == 0 ? lens0(dl) : lens1(dl));
+  w = 0.0; theta = 1e9;
+  if (p.z < 0.0) return vec3(0.0);
+  vec2 lp = p.xy;
+  if (lp.x < 0.0 || lp.y < 0.0 || lp.x > uLensPx.x - 1.0 || lp.y > uLensPx.y - 1.0) return vec3(0.0);
+  vec2 muv = (lp + 0.5) / uLensPx;
+  float m = (i == 0) ? texture(uM0, muv).r : texture(uM1, muv).r;
+  float mt = (i == 0 ? uMaxTheta0 : uMaxTheta1);
+  m *= 1.0 - smoothstep(mt - 0.03, mt, p.z);
+  if (m <= 0.0005) return vec3(0.0);
+  vec2 uv = (lp + (i == 0 ? uOff0 : uOff1) + 0.5) / uTexPx;
+  w = m; theta = p.z;
+  if (i == 0) return fetchYuv(uY0, uU0, uV0, uv);
+  return fetchYuv(uY1, uU1, uV1, uv);
+}
+
+void main() {
+  vec3 dView;
+  if (uProj == 1) {
+    float lon = (vUv.x * 2.0 - 1.0) * 3.14159265;
+    float lat = (vUv.y - 0.5) * 3.14159265; // GL: unten = 0 → lat negativ unten
+    dView = vec3(sin(lon) * cos(lat), -sin(lat), cos(lon) * cos(lat));
+  } else {
+    dView = normalize(vec3((vUv.x * 2.0 - 1.0) * uTanHalf.x, -(vUv.y * 2.0 - 1.0) * uTanHalf.y, 1.0));
+  }
+  vec3 dRig = uRigFromView * dView;
+  float w0, w1, t0, t1;
+  vec3 c0 = sampleLens(0, dRig, w0, t0);
+  vec3 c1 = sampleLens(1, dRig, w1, t1);
+  if (w0 > 0.0 && w1 > 0.0) {
+    float s = smoothstep(-uBlend, uBlend, t1 - t0);
+    w0 *= s; w1 *= (1.0 - s);
+  }
+  float ws = w0 + w1;
+  if (ws < 1e-5) { fragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  vec3 outc;
+  if (uUseLut == 1) {
+    vec3 l0 = texture(uLut, c0).rgb;
+    vec3 l1 = texture(uLut, c1).rgb;
+    outc = (w0 * l0 + w1 * l1) / ws;
+  } else {
+    vec3 lin0 = decodeInput(c0, uIn) * uGain0;
+    vec3 lin1 = decodeInput(c1, uIn) * uGain1;
+    vec3 lin = (w0 * lin0 + w1 * lin1) / ws;
+    outc = encodeOutput(lin, uOut, uExposure);
+  }
+  fragColor = vec4(clamp(outc, 0.0, 1.0), 1.0);
+}
+)GLSL";
+
+// ------------------------------------------------------------ Stitcher
+
+Stitcher::Stitcher() = default;
+Stitcher::~Stitcher()
+{
+    // Ressourcen werden mit dem Kontext freigegeben; explizit nur wenn Kontext aktiv
+    if (QOpenGLContext::currentContext() && ready_) {
+        if (prog_) glDeleteProgram(prog_);
+        if (vao_) glDeleteVertexArrays(1, &vao_);
+        if (fbo_) glDeleteFramebuffers(1, &fbo_);
+        if (outTex_) glDeleteTextures(1, &outTex_);
+        if (lut_) glDeleteTextures(1, &lut_);
+        for (auto& t : tex_) glDeleteTextures(3, t);
+        glDeleteTextures(2, mask_);
+    }
+}
+
+bool Stitcher::init(std::string* error)
+{
+    if (!QOpenGLContext::currentContext()) {
+        if (error) *error = "kein aktiver OpenGL-Kontext";
+        return false;
+    }
+    if (!initializeOpenGLFunctions()) {
+        if (error) *error = "OpenGL 3.3 Core nicht verfügbar";
+        return false;
+    }
+    glGenVertexArrays(1, &vao_);
+    for (auto& t : tex_)
+        for (auto& x : t) x = makeTexture();
+    for (auto& m : mask_) m = makeTexture();
+    glGenFramebuffers(1, &fbo_);
+    ready_ = true;
+    return true;
+}
+
+GLuint Stitcher::makeTexture()
+{
+    GLuint t;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return t;
+}
+
+static GLuint compileShader(QOpenGLFunctions_3_3_Core* gl, GLenum type, const std::string& src, std::string& log)
+{
+    GLuint s = gl->glCreateShader(type);
+    const char* c = src.c_str();
+    gl->glShaderSource(s, 1, &c, nullptr);
+    gl->glCompileShader(s);
+    GLint ok = 0;
+    gl->glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char buf[4096];
+        GLsizei n = 0;
+        gl->glGetShaderInfoLog(s, sizeof buf, &n, buf);
+        log.assign(buf, size_t(n));
+        gl->glDeleteShader(s);
+        return 0;
+    }
+    return s;
+}
+
+bool Stitcher::compile(const Rig& rig, const Adjust& adj)
+{
+    std::ostringstream src;
+    src << FRAG_HEAD << color::glsl() << rig.lens(0, adj).glsl("lens0") << rig.lens(1, adj).glsl("lens1") << FRAG_MAIN;
+    fragSrc_ = src.str();
+    std::string log;
+    GLuint vs = compileShader(this, GL_VERTEX_SHADER, VERT, log);
+    if (!vs) {
+        error_ = "Vertex-Shader: " + log;
+        return false;
+    }
+    GLuint fs = compileShader(this, GL_FRAGMENT_SHADER, fragSrc_, log);
+    if (!fs) {
+        error_ = "Fragment-Shader: " + log;
+        glDeleteShader(vs);
+        return false;
+    }
+    GLuint p = glCreateProgram();
+    glAttachShader(p, vs);
+    glAttachShader(p, fs);
+    glLinkProgram(p);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    GLint ok = 0;
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char buf[4096];
+        GLsizei n = 0;
+        glGetProgramInfoLog(p, sizeof buf, &n, buf);
+        error_ = "Shader-Link: " + std::string(buf, size_t(n));
+        glDeleteProgram(p);
+        return false;
+    }
+    if (prog_) glDeleteProgram(prog_);
+    prog_ = p;
+    return true;
+}
+
+static double pointPolyDistance(double x, double y, const std::vector<dvec2>& poly)
+{
+    // positiver Abstand außerhalb, negativ innerhalb
+    size_t n = poly.size();
+    bool inside = false;
+    double best = 1e18;
+    for (size_t i = 0, j = n - 1; i < n; j = i++) {
+        const dvec2& a = poly[j];
+        const dvec2& b = poly[i];
+        if ((a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+        dvec2 ab = b - a;
+        double t = glm::dot(dvec2(x, y) - a, ab) / std::max(1e-12, glm::dot(ab, ab));
+        t = std::clamp(t, 0.0, 1.0);
+        dvec2 c = a + ab * t;
+        best = std::min(best, std::hypot(x - c.x, y - c.y));
+    }
+    return inside ? -best : best;
+}
+
+void Stitcher::buildMask(int which, const Rig& rig, const Adjust& adj)
+{
+    const int N = 512;
+    Lens l = rig.lens(which, adj);
+    const auto& occ = rig.lenses[size_t(which)].occlusion;
+    std::vector<uint8_t> m(size_t(N) * N);
+    double feather = std::max(2.0, l.w * 0.015);
+    for (int y = 0; y < N; ++y) {
+        for (int x = 0; x < N; ++x) {
+            double u = (x + 0.5) / N * l.w - 0.5;
+            double v = (y + 0.5) / N * l.h - 0.5;
+            double d = l.insideMargin(u, v);
+            if (occ.size() >= 3) d = std::min(d, pointPolyDistance(u, v, occ));
+            double val = std::clamp(d / feather, 0.0, 1.0);
+            m[size_t(y) * N + x] = uint8_t(std::lround(val * 255));
+        }
+    }
+    glBindTexture(GL_TEXTURE_2D, mask_[which]);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, N, N, 0, GL_RED, GL_UNSIGNED_BYTE, m.data());
+}
+
+bool Stitcher::setRig(const Rig& rig, const Adjust& adj, int trackW, int trackH, std::string* error)
+{
+    if (!ready_ || rig.lenses.size() < 2) {
+        if (error) *error = "Renderer nicht bereit";
+        return false;
+    }
+    rig_ = rig;
+    adj_ = adj;
+    trackW_ = trackW;
+    trackH_ = trackH;
+    // Linsenmodelle auf die tatsächliche Spurgröße bringen
+    for (auto& l : rig_.lenses) {
+        if (std::abs(l.lens.w - trackW) > 0.5 && l.lens.w > 0) {
+            double f = trackW / l.lens.w;
+            l.lens = l.lens.scaled(f);
+            for (auto& p : l.occlusion) p = (p + 0.5) * f - 0.5;
+        }
+    }
+    if (!compile(rig_, adj_)) {
+        if (error) *error = error_;
+        return false;
+    }
+    buildMask(0, rig_, adj_);
+    buildMask(1, rig_, adj_);
+    gain_ = adj.gain;
+    return true;
+}
+
+void Stitcher::uploadPlane(GLuint tex, const uint8_t* data, int w, int h, int bps, int stride)
+{
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, stride / bps);
+    if (bps == 2) glTexImage2D(GL_TEXTURE_2D, 0, GL_R16, w, h, 0, GL_RED, GL_UNSIGNED_SHORT, data);
+    else glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, data);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+}
+
+bool Stitcher::upload(const media::Frame& a, const media::Frame& b, bool sideBySide)
+{
+    if (!ready_ || a.empty()) return false;
+    sbs_ = sideBySide;
+    texW_ = a.width;
+    texH_ = a.height;
+    bitDepth_ = a.bitDepth;
+    fullRange_ = a.fullRange;
+    frameSpace_ = a.colorSpace;
+    int bps = int(a.bytesPerSample());
+    uploadPlane(tex_[0][0], a.y.data(), a.width, a.height, bps, int(a.strideY()));
+    uploadPlane(tex_[0][1], a.u.data(), a.chromaW(), a.chromaH(), bps, int(a.strideC()));
+    uploadPlane(tex_[0][2], a.v.data(), a.chromaW(), a.chromaH(), bps, int(a.strideC()));
+    if (!sideBySide) {
+        if (b.empty()) return false;
+        uploadPlane(tex_[1][0], b.y.data(), b.width, b.height, bps, int(b.strideY()));
+        uploadPlane(tex_[1][1], b.u.data(), b.chromaW(), b.chromaH(), bps, int(b.strideC()));
+        uploadPlane(tex_[1][2], b.v.data(), b.chromaW(), b.chromaH(), bps, int(b.strideC()));
+    }
+    return true;
+}
+
+bool Stitcher::loadLut(const std::string& path, std::string* error)
+{
+    int n = 0;
+    std::vector<float> data;
+    if (!color::readCube(path, n, data, error)) return false;
+    if (!lut_) {
+        glGenTextures(1, &lut_);
+        glBindTexture(GL_TEXTURE_3D, lut_);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    }
+    glBindTexture(GL_TEXTURE_3D, lut_);
+    glTexImage3D(GL_TEXTURE_3D, 0, GL_RGB16F, n, n, n, 0, GL_RGB, GL_FLOAT, data.data());
+    return true;
+}
+
+bool Stitcher::ensureOutput(int w, int h)
+{
+    if (outW_ == w && outH_ == h && outTex_) return true;
+    if (!outTex_) glGenTextures(1, &outTex_);
+    glBindTexture(GL_TEXTURE_2D, outTex_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16, w, h, 0, GL_RGBA, GL_UNSIGNED_SHORT, nullptr);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, outTex_, 0);
+    bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (!ok) {
+        error_ = "Framebuffer unvollständig";
+        return false;
+    }
+    outW_ = w;
+    outH_ = h;
+    return true;
+}
+
+static void setMat3(QOpenGLFunctions_3_3_Core* gl, GLint loc, const dmat3& m)
+{
+    float f[9];
+    for (int c = 0; c < 3; ++c)
+        for (int r = 0; r < 3; ++r) f[c * 3 + r] = float(m[c][r]);
+    gl->glUniformMatrix3fv(loc, 1, GL_FALSE, f);
+}
+
+bool Stitcher::render(const View& view, const ColorSettings& cs, int targetFbo)
+{
+    if (!ready_ || !prog_) {
+        error_ = "Shader fehlt";
+        return false;
+    }
+    int w = view.width, h = view.height;
+    if (targetFbo < 0) {
+        if (!ensureOutput(w, h)) return false;
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER, GLuint(targetFbo));
+    }
+    glViewport(0, 0, w, h);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glUseProgram(prog_);
+    auto U = [&](const char* n) { return glGetUniformLocation(prog_, n); };
+    const char* texNames[8] = { "uY0", "uU0", "uV0", "uY1", "uU1", "uV1", "uM0", "uM1" };
+    GLuint texIds[8] = { tex_[0][0], tex_[0][1], tex_[0][2], sbs_ ? tex_[0][0] : tex_[1][0], sbs_ ? tex_[0][1] : tex_[1][1], sbs_ ? tex_[0][2] : tex_[1][2], mask_[0], mask_[1] };
+    for (int i = 0; i < 8; ++i) {
+        glActiveTexture(GL_TEXTURE0 + i);
+        glBindTexture(GL_TEXTURE_2D, texIds[i]);
+        glUniform1i(U(texNames[i]), i);
+    }
+    glActiveTexture(GL_TEXTURE8);
+    glBindTexture(GL_TEXTURE_3D, lut_);
+    glUniform1i(U("uLut"), 8);
+    setMat3(this, U("uRigFromView"), view.rigFromView);
+    dmat3 id(1.0);
+    setMat3(this, U("uRot0"), rig_.worldToLens(0, adj_, id));
+    setMat3(this, U("uRot1"), rig_.worldToLens(1, adj_, id));
+    glUniform1i(U("uProj"), view.projection == Projection::Equirect ? 1 : 0);
+    double th = std::tan(view.hfovDeg * D2R / 2);
+    glUniform2f(U("uTanHalf"), float(th), float(th * h / std::max(1, w)));
+    // Objektivbild = ganze Spur, bei side-by-side die linke/rechte Hälfte der Textur
+    double lensW = trackW_;
+    glUniform2f(U("uTexPx"), float(texW_), float(texH_));
+    glUniform2f(U("uLensPx"), float(lensW), float(trackH_));
+    int t0 = rig_.lenses[0].track, t1 = rig_.lenses[1].track;
+    glUniform2f(U("uOff0"), sbs_ ? float(t0 == 1 ? lensW : 0) : 0.f, 0.f);
+    glUniform2f(U("uOff1"), sbs_ ? float(t1 == 1 ? lensW : 0) : 0.f, 0.f);
+    glUniform1f(U("uYuvScale"), bitDepth_ > 8 ? 65535.0f / 1023.0f : 1.0f);
+    glUniform1i(U("uRange"), fullRange_ ? 1 : 0);
+    glUniform1i(U("uMatrix"), frameSpace_.find("2020") != std::string::npos ? 1 : 0);
+    glUniform1f(U("uGain0"), float(gain_[0]));
+    glUniform1f(U("uGain1"), float(gain_[1]));
+    glUniform1f(U("uBlend"), float(std::max(0.2, adj_.blendDeg) * D2R));
+    glUniform1f(U("uMaxTheta0"), float(rig_.lens(0, adj_).maxTheta));
+    glUniform1f(U("uMaxTheta1"), float(rig_.lens(1, adj_).maxTheta));
+    glUniform1f(U("uExposure"), float(cs.exposure));
+    glUniform1i(U("uIn"), color::inputCode(cs.input));
+    glUniform1i(U("uOut"), color::outputCode(cs.output));
+    glUniform1i(U("uUseLut"), cs.useLut && lut_ ? 1 : 0);
+    glBindVertexArray(vao_);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+    return true;
+}
+
+bool Stitcher::readPixels(std::vector<uint16_t>& out, bool withAlpha)
+{
+    if (!outTex_) return false;
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
+    int ch = withAlpha ? 4 : 3;
+    std::vector<uint16_t> tmp(size_t(outW_) * outH_ * ch);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, outW_, outH_, withAlpha ? GL_RGBA : GL_RGB, GL_UNSIGNED_SHORT, tmp.data());
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    out.resize(tmp.size());
+    size_t row = size_t(outW_) * ch;
+    for (int y = 0; y < outH_; ++y) std::memcpy(out.data() + size_t(y) * row, tmp.data() + size_t(outH_ - 1 - y) * row, row * 2);
+    return true;
+}
+
+bool Stitcher::readPixels8(std::vector<uint8_t>& out, bool withAlpha)
+{
+    if (!outTex_) return false;
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
+    int ch = withAlpha ? 4 : 3;
+    std::vector<uint8_t> tmp(size_t(outW_) * outH_ * ch);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, outW_, outH_, withAlpha ? GL_RGBA : GL_RGB, GL_UNSIGNED_BYTE, tmp.data());
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    out.resize(tmp.size());
+    size_t row = size_t(outW_) * ch;
+    for (int y = 0; y < outH_; ++y) std::memcpy(out.data() + size_t(y) * row, tmp.data() + size_t(outH_ - 1 - y) * row, row);
+    return true;
+}
+
+} // namespace va::render

@@ -153,6 +153,14 @@ build src/core/CMakeFiles/vacore.dir/stabilize.cpp.o: CXX_COMPILER__vacore_unsca
   OBJECT_DIR = src/core/CMakeFiles/vacore.dir
   OBJECT_FILE_DIR = src/core/CMakeFiles/vacore.dir
 
+build src/core/CMakeFiles/vacore.dir/color.cpp.o: CXX_COMPILER__vacore_unscanned_Release /home/claude/videoapp/src/core/color.cpp || cmake_object_order_depends_target_vacore
+  DEFINES = -DQT_CORE_LIB -DQT_NO_DEBUG
+  DEP_FILE = src/core/CMakeFiles/vacore.dir/color.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=gnu++20 -Wall -Wextra -fPIC
+  INCLUDES = -I/home/claude/videoapp/build/src/core/vacore_autogen/include -I/home/claude/videoapp/src/core/.. -isystem /usr/include/x86_64-linux-gnu/qt6/QtCore -isystem /usr/include/x86_64-linux-gnu/qt6 -isystem /usr/lib/x86_64-linux-gnu/qt6/mkspecs/linux-g++
+  OBJECT_DIR = src/core/CMakeFiles/vacore.dir
+  OBJECT_FILE_DIR = src/core/CMakeFiles/vacore.dir
+
 
 # =============================================================================
 # Link build statements for STATIC_LIBRARY target vacore
@@ -161,7 +169,7 @@ build src/core/CMakeFiles/vacore.dir/stabilize.cpp.o: CXX_COMPILER__vacore_unsca
 #############################################
 # Link the static library src/core/libvacore.a
 
-build src/core/libvacore.a: CXX_STATIC_LIBRARY_LINKER__vacore_Release src/core/CMakeFiles/vacore.dir/vacore_autogen/mocs_compilation.cpp.o src/core/CMakeFiles/vacore.dir/pb.cpp.o src/core/CMakeFiles/vacore.dir/lens.cpp.o src/core/CMakeFiles/vacore.dir/rig.cpp.o src/core/CMakeFiles/vacore.dir/dji.cpp.o src/core/CMakeFiles/vacore.dir/insta.cpp.o src/core/CMakeFiles/vacore.dir/imu.cpp.o src/core/CMakeFiles/vacore.dir/stabilize.cpp.o || src/core/vacore_autogen src/core/vacore_autogen_timestamp_deps
+build src/core/libvacore.a: CXX_STATIC_LIBRARY_LINKER__vacore_Release src/core/CMakeFiles/vacore.dir/vacore_autogen/mocs_compilation.cpp.o src/core/CMakeFiles/vacore.dir/pb.cpp.o src/core/CMakeFiles/vacore.dir/lens.cpp.o src/core/CMakeFiles/vacore.dir/rig.cpp.o src/core/CMakeFiles/vacore.dir/dji.cpp.o src/core/CMakeFiles/vacore.dir/insta.cpp.o src/core/CMakeFiles/vacore.dir/imu.cpp.o src/core/CMakeFiles/vacore.dir/stabilize.cpp.o src/core/CMakeFiles/vacore.dir/color.cpp.o || src/core/vacore_autogen src/core/vacore_autogen_timestamp_deps
   LANGUAGE_COMPILE_FLAGS = -O3 -DNDEBUG
   OBJECT_DIR = src/core/CMakeFiles/vacore.dir
   POST_BUILD = :
@@ -381,21 +389,21 @@ build src/media/CMakeFiles/vamedia_autogen | ${cmake_ninja_workdir}src/media/CMa
 #############################################
 # Order-only phony target for varender
 
-build cmake_object_order_depends_target_varender: phony || cmake_object_order_depends_target_vacore src/render/varender_autogen src/render/varender_autogen/mocs_compilation.cpp src/render/varender_autogen/timestamp src/render/varender_autogen_timestamp_deps
+build cmake_object_order_depends_target_varender: phony || cmake_object_order_depends_target_vacore cmake_object_order_depends_target_vamedia src/render/varender_autogen src/render/varender_autogen/mocs_compilation.cpp src/render/varender_autogen/timestamp src/render/varender_autogen_timestamp_deps
 
 build src/render/CMakeFiles/varender.dir/varender_autogen/mocs_compilation.cpp.o: CXX_COMPILER__varender_unscanned_Release /home/claude/videoapp/build/src/render/varender_autogen/mocs_compilation.cpp || cmake_object_order_depends_target_varender
   DEFINES = -DQT_CORE_LIB -DQT_GUI_LIB -DQT_NO_DEBUG -DQT_OPENGL_LIB
   DEP_FILE = src/render/CMakeFiles/varender.dir/varender_autogen/mocs_compilation.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=gnu++20 -Wall -Wextra -fPIC
-  INCLUDES = -I/home/claude/videoapp/build/src/render/varender_autogen/include -I/home/claude/videoapp/src/render/.. -I/home/claude/videoapp/src/core/.. -isystem /usr/include/x86_64-linux-gnu/qt6/QtCore -isystem /usr/include/x86_64-linux-gnu/qt6 -isystem /usr/lib/x86_64-linux-gnu/qt6/mkspecs/linux-g++ -isystem /usr/include/x86_64-linux-gnu/qt6/QtGui -isystem /usr/include/x86_64-linux-gnu/qt6/QtOpenGL
+  INCLUDES = -I/home/claude/videoapp/build/src/render/varender_autogen/include -I/home/claude/videoapp/src/render/.. -I/home/claude/videoapp/src/core/.. -I/home/claude/videoapp/src/media/.. -isystem /usr/include/x86_64-linux-gnu/qt6/QtCore -isystem /usr/include/x86_64-linux-gnu/qt6 -isystem /usr/lib/x86_64-linux-gnu/qt6/mkspecs/linux-g++ -isystem /usr/include/x86_64-linux-gnu/qt6/QtGui -isystem /usr/include/x86_64-linux-gnu/qt6/QtOpenGL
   OBJECT_DIR = src/render/CMakeFiles/varender.dir
   OBJECT_FILE_DIR = src/render/CMakeFiles/varender.dir/varender_autogen
 
-build src/render/CMakeFiles/varender.dir/render.cpp.o: CXX_COMPILER__varender_unscanned_Release /home/claude/videoapp/src/render/render.cpp || cmake_object_order_depends_target_varender
+build src/render/CMakeFiles/varender.dir/stitcher.cpp.o: CXX_COMPILER__varender_unscanned_Release /home/claude/videoapp/src/render/stitcher.cpp || cmake_object_order_depends_target_varender
   DEFINES = -DQT_CORE_LIB -DQT_GUI_LIB -DQT_NO_DEBUG -DQT_OPENGL_LIB
-  DEP_FILE = src/render/CMakeFiles/varender.dir/render.cpp.o.d
+  DEP_FILE = src/render/CMakeFiles/varender.dir/stitcher.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=gnu++20 -Wall -Wextra -fPIC
-  INCLUDES = -I/home/claude/videoapp/build/src/render/varender_autogen/include -I/home/claude/videoapp/src/render/.. -I/home/claude/videoapp/src/core/.. -isystem /usr/include/x86_64-linux-gnu/qt6/QtCore -isystem /usr/include/x86_64-linux-gnu/qt6 -isystem /usr/lib/x86_64-linux-gnu/qt6/mkspecs/linux-g++ -isystem /usr/include/x86_64-linux-gnu/qt6/QtGui -isystem /usr/include/x86_64-linux-gnu/qt6/QtOpenGL
+  INCLUDES = -I/home/claude/videoapp/build/src/render/varender_autogen/include -I/home/claude/videoapp/src/render/.. -I/home/claude/videoapp/src/core/.. -I/home/claude/videoapp/src/media/.. -isystem /usr/include/x86_64-linux-gnu/qt6/QtCore -isystem /usr/include/x86_64-linux-gnu/qt6 -isystem /usr/lib/x86_64-linux-gnu/qt6/mkspecs/linux-g++ -isystem /usr/include/x86_64-linux-gnu/qt6/QtGui -isystem /usr/include/x86_64-linux-gnu/qt6/QtOpenGL
   OBJECT_DIR = src/render/CMakeFiles/varender.dir
   OBJECT_FILE_DIR = src/render/CMakeFiles/varender.dir
 
@@ -407,7 +415,7 @@ build src/render/CMakeFiles/varender.dir/render.cpp.o: CXX_COMPILER__varender_un
 #############################################
 # Link the static library src/render/libvarender.a
 
-build src/render/libvarender.a: CXX_STATIC_LIBRARY_LINKER__varender_Release src/render/CMakeFiles/varender.dir/varender_autogen/mocs_compilation.cpp.o src/render/CMakeFiles/varender.dir/render.cpp.o || src/core/libvacore.a src/render/varender_autogen src/render/varender_autogen_timestamp_deps
+build src/render/libvarender.a: CXX_STATIC_LIBRARY_LINKER__varender_Release src/render/CMakeFiles/varender.dir/varender_autogen/mocs_compilation.cpp.o src/render/CMakeFiles/varender.dir/stitcher.cpp.o || src/core/libvacore.a src/media/libvamedia.a src/render/varender_autogen src/render/varender_autogen_timestamp_deps
   LANGUAGE_COMPILE_FLAGS = -O3 -DNDEBUG
   OBJECT_DIR = src/render/CMakeFiles/varender.dir
   POST_BUILD = :
@@ -454,7 +462,7 @@ build src/render/rebuild_cache: phony src/render/CMakeFiles/rebuild_cache.util
 #############################################
 # Utility command for varender_autogen_timestamp_deps
 
-build src/render/varender_autogen_timestamp_deps: phony src/render/CMakeFiles/varender_autogen_timestamp_deps src/core/libvacore.a
+build src/render/varender_autogen_timestamp_deps: phony src/render/CMakeFiles/varender_autogen_timestamp_deps src/core/libvacore.a src/media/libvamedia.a
 
 
 #############################################
@@ -466,7 +474,7 @@ build src/render/varender_autogen: phony src/render/CMakeFiles/varender_autogen 
 #############################################
 # Custom command for src/render/varender_autogen/timestamp
 
-build src/render/varender_autogen/timestamp src/render/varender_autogen/mocs_compilation.cpp | ${cmake_ninja_workdir}src/render/varender_autogen/timestamp ${cmake_ninja_workdir}src/render/varender_autogen/mocs_compilation.cpp: CUSTOM_COMMAND /usr/lib/qt6/libexec/moc || src/core/libvacore.a src/core/vacore_autogen src/core/vacore_autogen_timestamp_deps src/render/varender_autogen_timestamp_deps
+build src/render/varender_autogen/timestamp src/render/varender_autogen/mocs_compilation.cpp | ${cmake_ninja_workdir}src/render/varender_autogen/timestamp ${cmake_ninja_workdir}src/render/varender_autogen/mocs_compilation.cpp: CUSTOM_COMMAND /usr/lib/qt6/libexec/moc || src/core/libvacore.a src/core/vacore_autogen src/core/vacore_autogen_timestamp_deps src/media/libvamedia.a src/media/vamedia_autogen src/media/vamedia_autogen_timestamp_deps src/render/varender_autogen_timestamp_deps
   COMMAND = cd /home/claude/videoapp/build/src/render && /usr/bin/cmake -E cmake_autogen /home/claude/videoapp/build/src/render/CMakeFiles/varender_autogen.dir/AutogenInfo.json Release && /usr/bin/cmake -E touch /home/claude/videoapp/build/src/render/varender_autogen/timestamp && /usr/bin/cmake -E cmake_transform_depfile Ninja gccdepfile /home/claude/videoapp /home/claude/videoapp/src/render /home/claude/videoapp/build /home/claude/videoapp/build/src/render /home/claude/videoapp/build/src/render/varender_autogen/deps /home/claude/videoapp/build/CMakeFiles/d/0e7d0f075c5aa79f366285931efc969db525ffed1365153c0b0f5764bbb545a9.d
   DESC = Automatic MOC for target varender
   depfile = /home/claude/videoapp/build/CMakeFiles/d/0e7d0f075c5aa79f366285931efc969db525ffed1365153c0b0f5764bbb545a9.d
@@ -476,13 +484,13 @@ build src/render/varender_autogen/timestamp src/render/varender_autogen/mocs_com
 #############################################
 # Phony custom command for src/render/CMakeFiles/varender_autogen_timestamp_deps
 
-build src/render/CMakeFiles/varender_autogen_timestamp_deps | ${cmake_ninja_workdir}src/render/CMakeFiles/varender_autogen_timestamp_deps: phony /usr/lib/qt6/libexec/moc /usr/lib/x86_64-linux-gnu/libQt6Gui.so.6.4.2 src/core/libvacore.a /usr/lib/x86_64-linux-gnu/libQt6OpenGL.so.6.4.2 || src/core/libvacore.a src/core/vacore_autogen src/core/vacore_autogen_timestamp_deps
+build src/render/CMakeFiles/varender_autogen_timestamp_deps | ${cmake_ninja_workdir}src/render/CMakeFiles/varender_autogen_timestamp_deps: phony /usr/lib/qt6/libexec/moc /usr/lib/x86_64-linux-gnu/libQt6Gui.so.6.4.2 src/core/libvacore.a /usr/lib/x86_64-linux-gnu/libQt6OpenGL.so.6.4.2 src/media/libvamedia.a || src/core/libvacore.a src/core/vacore_autogen src/core/vacore_autogen_timestamp_deps src/media/libvamedia.a src/media/vamedia_autogen src/media/vamedia_autogen_timestamp_deps
 
 
 #############################################
 # Phony custom command for src/render/CMakeFiles/varender_autogen
 
-build src/render/CMakeFiles/varender_autogen | ${cmake_ninja_workdir}src/render/CMakeFiles/varender_autogen: phony src/render/varender_autogen/timestamp || src/core/libvacore.a src/core/vacore_autogen src/core/vacore_autogen_timestamp_deps src/render/varender_autogen_timestamp_deps
+build src/render/CMakeFiles/varender_autogen | ${cmake_ninja_workdir}src/render/CMakeFiles/varender_autogen: phony src/render/varender_autogen/timestamp || src/core/libvacore.a src/core/vacore_autogen src/core/vacore_autogen_timestamp_deps src/media/libvamedia.a src/media/vamedia_autogen src/media/vamedia_autogen_timestamp_deps src/render/varender_autogen_timestamp_deps
 
 # =============================================================================
 # Write statements declared in CMakeLists.txt:
@@ -522,9 +530,9 @@ build src/app/CMakeFiles/videoapp.dir/main.cpp.o: CXX_COMPILER__videoapp_unscann
 #############################################
 # Link the executable src/app/videoapp
 
-build src/app/videoapp: CXX_EXECUTABLE_LINKER__videoapp_Release src/app/CMakeFiles/videoapp.dir/videoapp_autogen/mocs_compilation.cpp.o src/app/CMakeFiles/videoapp.dir/main.cpp.o | src/core/libvacore.a src/media/libvamedia.a src/render/libvarender.a /usr/lib/x86_64-linux-gnu/libQt6OpenGLWidgets.so.6.4.2 /usr/lib/x86_64-linux-gnu/libQt6Multimedia.so.6.4.2 /usr/lib/x86_64-linux-gnu/libQt6Concurrent.so.6.4.2 /usr/lib/x86_64-linux-gnu/libavcodec.so /usr/lib/x86_64-linux-gnu/libavformat.so /usr/lib/x86_64-linux-gnu/libavutil.so /usr/lib/x86_64-linux-gnu/libswscale.so /usr/lib/x86_64-linux-gnu/libswresample.so /usr/lib/x86_64-linux-gnu/libavfilter.so src/core/libvacore.a /usr/lib/x86_64-linux-gnu/libQt6Widgets.so.6.4.2 /usr/lib/x86_64-linux-gnu/libQt6OpenGL.so.6.4.2 /usr/lib/x86_64-linux-gnu/libQt6Gui.so.6.4.2 /usr/lib/x86_64-linux-gnu/libGLX.so /usr/lib/x86_64-linux-gnu/libOpenGL.so /usr/lib/x86_64-linux-gnu/libQt6Network.so.6.4.2 /usr/lib/x86_64-linux-gnu/libQt6Core.so.6.4.2 || src/app/videoapp_autogen src/app/videoapp_autogen_timestamp_deps src/core/libvacore.a src/media/libvamedia.a src/render/libvarender.a
+build src/app/videoapp: CXX_EXECUTABLE_LINKER__videoapp_Release src/app/CMakeFiles/videoapp.dir/videoapp_autogen/mocs_compilation.cpp.o src/app/CMakeFiles/videoapp.dir/main.cpp.o | src/core/libvacore.a src/media/libvamedia.a src/render/libvarender.a /usr/lib/x86_64-linux-gnu/libQt6OpenGLWidgets.so.6.4.2 /usr/lib/x86_64-linux-gnu/libQt6Multimedia.so.6.4.2 /usr/lib/x86_64-linux-gnu/libQt6Concurrent.so.6.4.2 src/media/libvamedia.a src/core/libvacore.a /usr/lib/x86_64-linux-gnu/libavcodec.so /usr/lib/x86_64-linux-gnu/libavformat.so /usr/lib/x86_64-linux-gnu/libavutil.so /usr/lib/x86_64-linux-gnu/libswscale.so /usr/lib/x86_64-linux-gnu/libswresample.so /usr/lib/x86_64-linux-gnu/libavfilter.so /usr/lib/x86_64-linux-gnu/libQt6Widgets.so.6.4.2 /usr/lib/x86_64-linux-gnu/libQt6OpenGL.so.6.4.2 /usr/lib/x86_64-linux-gnu/libQt6Gui.so.6.4.2 /usr/lib/x86_64-linux-gnu/libGLX.so /usr/lib/x86_64-linux-gnu/libOpenGL.so /usr/lib/x86_64-linux-gnu/libQt6Network.so.6.4.2 /usr/lib/x86_64-linux-gnu/libQt6Core.so.6.4.2 || src/app/videoapp_autogen src/app/videoapp_autogen_timestamp_deps src/core/libvacore.a src/media/libvamedia.a src/render/libvarender.a
   FLAGS = -O3 -DNDEBUG
-  LINK_LIBRARIES = src/core/libvacore.a  src/media/libvamedia.a  src/render/libvarender.a  /usr/lib/x86_64-linux-gnu/libQt6OpenGLWidgets.so.6.4.2  /usr/lib/x86_64-linux-gnu/libQt6Multimedia.so.6.4.2  /usr/lib/x86_64-linux-gnu/libQt6Concurrent.so.6.4.2  /usr/lib/x86_64-linux-gnu/libavcodec.so  /usr/lib/x86_64-linux-gnu/libavformat.so  /usr/lib/x86_64-linux-gnu/libavutil.so  /usr/lib/x86_64-linux-gnu/libswscale.so  /usr/lib/x86_64-linux-gnu/libswresample.so  /usr/lib/x86_64-linux-gnu/libavfilter.so  src/core/libvacore.a  /usr/lib/x86_64-linux-gnu/libQt6Widgets.so.6.4.2  /usr/lib/x86_64-linux-gnu/libQt6OpenGL.so.6.4.2  /usr/lib/x86_64-linux-gnu/libQt6Gui.so.6.4.2  /usr/lib/x86_64-linux-gnu/libGLX.so  /usr/lib/x86_64-linux-gnu/libOpenGL.so  /usr/lib/x86_64-linux-gnu/libQt6Network.so.6.4.2  /usr/lib/x86_64-linux-gnu/libQt6Core.so.6.4.2
+  LINK_LIBRARIES = src/core/libvacore.a  src/media/libvamedia.a  src/render/libvarender.a  /usr/lib/x86_64-linux-gnu/libQt6OpenGLWidgets.so.6.4.2  /usr/lib/x86_64-linux-gnu/libQt6Multimedia.so.6.4.2  /usr/lib/x86_64-linux-gnu/libQt6Concurrent.so.6.4.2  src/media/libvamedia.a  src/core/libvacore.a  /usr/lib/x86_64-linux-gnu/libavcodec.so  /usr/lib/x86_64-linux-gnu/libavformat.so  /usr/lib/x86_64-linux-gnu/libavutil.so  /usr/lib/x86_64-linux-gnu/libswscale.so  /usr/lib/x86_64-linux-gnu/libswresample.so  /usr/lib/x86_64-linux-gnu/libavfilter.so  /usr/lib/x86_64-linux-gnu/libQt6Widgets.so.6.4.2  /usr/lib/x86_64-linux-gnu/libQt6OpenGL.so.6.4.2  /usr/lib/x86_64-linux-gnu/libQt6Gui.so.6.4.2  /usr/lib/x86_64-linux-gnu/libGLX.so  /usr/lib/x86_64-linux-gnu/libOpenGL.so  /usr/lib/x86_64-linux-gnu/libQt6Network.so.6.4.2  /usr/lib/x86_64-linux-gnu/libQt6Core.so.6.4.2
   OBJECT_DIR = src/app/CMakeFiles/videoapp.dir
   POST_BUILD = :
   PRE_LINK = :
@@ -638,9 +646,9 @@ build src/cli/CMakeFiles/videoapp-cli.dir/main.cpp.o: CXX_COMPILER__videoapp-cli
 #############################################
 # Link the executable src/cli/videoapp-cli
 
-build src/cli/videoapp-cli: CXX_EXECUTABLE_LINKER__videoapp-cli_Release src/cli/CMakeFiles/videoapp-cli.dir/videoapp-cli_autogen/mocs_compilation.cpp.o src/cli/CMakeFiles/videoapp-cli.dir/main.cpp.o | src/core/libvacore.a src/media/libvamedia.a src/render/libvarender.a /usr/lib/x86_64-linux-gnu/libavcodec.so /usr/lib/x86_64-linux-gnu/libavformat.so /usr/lib/x86_64-linux-gnu/libavutil.so /usr/lib/x86_64-linux-gnu/libswscale.so /usr/lib/x86_64-linux-gnu/libswresample.so /usr/lib/x86_64-linux-gnu/libavfilter.so src/core/libvacore.a /usr/lib/x86_64-linux-gnu/libQt6OpenGL.so.6.4.2 /usr/lib/x86_64-linux-gnu/libQt6Gui.so.6.4.2 /usr/lib/x86_64-linux-gnu/libQt6Core.so.6.4.2 /usr/lib/x86_64-linux-gnu/libGLX.so /usr/lib/x86_64-linux-gnu/libOpenGL.so || src/cli/videoapp-cli_autogen src/cli/videoapp-cli_autogen_timestamp_deps src/core/libvacore.a src/media/libvamedia.a src/render/libvarender.a
+build src/cli/videoapp-cli: CXX_EXECUTABLE_LINKER__videoapp-cli_Release src/cli/CMakeFiles/videoapp-cli.dir/videoapp-cli_autogen/mocs_compilation.cpp.o src/cli/CMakeFiles/videoapp-cli.dir/main.cpp.o | src/core/libvacore.a src/media/libvamedia.a src/render/libvarender.a src/media/libvamedia.a src/core/libvacore.a /usr/lib/x86_64-linux-gnu/libavcodec.so /usr/lib/x86_64-linux-gnu/libavformat.so /usr/lib/x86_64-linux-gnu/libavutil.so /usr/lib/x86_64-linux-gnu/libswscale.so /usr/lib/x86_64-linux-gnu/libswresample.so /usr/lib/x86_64-linux-gnu/libavfilter.so /usr/lib/x86_64-linux-gnu/libQt6OpenGL.so.6.4.2 /usr/lib/x86_64-linux-gnu/libQt6Gui.so.6.4.2 /usr/lib/x86_64-linux-gnu/libQt6Core.so.6.4.2 /usr/lib/x86_64-linux-gnu/libGLX.so /usr/lib/x86_64-linux-gnu/libOpenGL.so || src/cli/videoapp-cli_autogen src/cli/videoapp-cli_autogen_timestamp_deps src/core/libvacore.a src/media/libvamedia.a src/render/libvarender.a
   FLAGS = -O3 -DNDEBUG
-  LINK_LIBRARIES = src/core/libvacore.a  src/media/libvamedia.a  src/render/libvarender.a  /usr/lib/x86_64-linux-gnu/libavcodec.so  /usr/lib/x86_64-linux-gnu/libavformat.so  /usr/lib/x86_64-linux-gnu/libavutil.so  /usr/lib/x86_64-linux-gnu/libswscale.so  /usr/lib/x86_64-linux-gnu/libswresample.so  /usr/lib/x86_64-linux-gnu/libavfilter.so  src/core/libvacore.a  /usr/lib/x86_64-linux-gnu/libQt6OpenGL.so.6.4.2  /usr/lib/x86_64-linux-gnu/libQt6Gui.so.6.4.2  /usr/lib/x86_64-linux-gnu/libQt6Core.so.6.4.2  /usr/lib/x86_64-linux-gnu/libGLX.so  /usr/lib/x86_64-linux-gnu/libOpenGL.so
+  LINK_LIBRARIES = src/core/libvacore.a  src/media/libvamedia.a  src/render/libvarender.a  src/media/libvamedia.a  src/core/libvacore.a  /usr/lib/x86_64-linux-gnu/libavcodec.so  /usr/lib/x86_64-linux-gnu/libavformat.so  /usr/lib/x86_64-linux-gnu/libavutil.so  /usr/lib/x86_64-linux-gnu/libswscale.so  /usr/lib/x86_64-linux-gnu/libswresample.so  /usr/lib/x86_64-linux-gnu/libavfilter.so  /usr/lib/x86_64-linux-gnu/libQt6OpenGL.so.6.4.2  /usr/lib/x86_64-linux-gnu/libQt6Gui.so.6.4.2  /usr/lib/x86_64-linux-gnu/libQt6Core.so.6.4.2  /usr/lib/x86_64-linux-gnu/libGLX.so  /usr/lib/x86_64-linux-gnu/libOpenGL.so
   OBJECT_DIR = src/cli/CMakeFiles/videoapp-cli.dir
   POST_BUILD = :
   PRE_LINK = :
@@ -805,6 +813,48 @@ build tests/test_media: CXX_EXECUTABLE_LINKER__test_media_Release tests/CMakeFil
   TARGET_FILE = tests/test_media
   TARGET_PDB = test_media.dbg
 
+# =============================================================================
+# Object build statements for EXECUTABLE target test_render
+
+
+#############################################
+# Order-only phony target for test_render
+
+build cmake_object_order_depends_target_test_render: phony || cmake_object_order_depends_target_vacore cmake_object_order_depends_target_vamedia cmake_object_order_depends_target_varender tests/test_render_autogen tests/test_render_autogen/mocs_compilation.cpp tests/test_render_autogen/timestamp tests/test_render_autogen_timestamp_deps
+
+build tests/CMakeFiles/test_render.dir/test_render_autogen/mocs_compilation.cpp.o: CXX_COMPILER__test_render_unscanned_Release /home/claude/videoapp/build/tests/test_render_autogen/mocs_compilation.cpp || cmake_object_order_depends_target_test_render
+  DEFINES = -DQT_CORE_LIB -DQT_GUI_LIB -DQT_NO_DEBUG -DQT_OPENGL_LIB -DQT_TESTCASE_BUILDDIR=\"/home/claude/videoapp/build/tests\" -DQT_TESTCASE_SOURCEDIR=\"/home/claude/videoapp/tests\" -DQT_TESTLIB_LIB -DVA_SAMPLES=\"/home/claude/samples\"
+  DEP_FILE = tests/CMakeFiles/test_render.dir/test_render_autogen/mocs_compilation.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=gnu++20 -Wall -Wextra -fPIC
+  INCLUDES = -I/home/claude/videoapp/build/tests/test_render_autogen/include -I/home/claude/videoapp/src/render/.. -I/home/claude/videoapp/src/core/.. -I/home/claude/videoapp/src/media/.. -isystem /usr/include/x86_64-linux-gnu/qt6/QtCore -isystem /usr/include/x86_64-linux-gnu/qt6 -isystem /usr/lib/x86_64-linux-gnu/qt6/mkspecs/linux-g++ -isystem /usr/include/x86_64-linux-gnu/qt6/QtGui -isystem /usr/include/x86_64-linux-gnu/qt6/QtOpenGL -isystem /usr/include/x86_64-linux-gnu/qt6/QtTest
+  OBJECT_DIR = tests/CMakeFiles/test_render.dir
+  OBJECT_FILE_DIR = tests/CMakeFiles/test_render.dir/test_render_autogen
+
+build tests/CMakeFiles/test_render.dir/test_render.cpp.o: CXX_COMPILER__test_render_unscanned_Release /home/claude/videoapp/tests/test_render.cpp || cmake_object_order_depends_target_test_render
+  DEFINES = -DQT_CORE_LIB -DQT_GUI_LIB -DQT_NO_DEBUG -DQT_OPENGL_LIB -DQT_TESTCASE_BUILDDIR=\"/home/claude/videoapp/build/tests\" -DQT_TESTCASE_SOURCEDIR=\"/home/claude/videoapp/tests\" -DQT_TESTLIB_LIB -DVA_SAMPLES=\"/home/claude/samples\"
+  DEP_FILE = tests/CMakeFiles/test_render.dir/test_render.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=gnu++20 -Wall -Wextra -fPIC
+  INCLUDES = -I/home/claude/videoapp/build/tests/test_render_autogen/include -I/home/claude/videoapp/src/render/.. -I/home/claude/videoapp/src/core/.. -I/home/claude/videoapp/src/media/.. -isystem /usr/include/x86_64-linux-gnu/qt6/QtCore -isystem /usr/include/x86_64-linux-gnu/qt6 -isystem /usr/lib/x86_64-linux-gnu/qt6/mkspecs/linux-g++ -isystem /usr/include/x86_64-linux-gnu/qt6/QtGui -isystem /usr/include/x86_64-linux-gnu/qt6/QtOpenGL -isystem /usr/include/x86_64-linux-gnu/qt6/QtTest
+  OBJECT_DIR = tests/CMakeFiles/test_render.dir
+  OBJECT_FILE_DIR = tests/CMakeFiles/test_render.dir
+
+
+# =============================================================================
+# Link build statements for EXECUTABLE target test_render
+
+
+#############################################
+# Link the executable tests/test_render
+
+build tests/test_render: CXX_EXECUTABLE_LINKER__test_render_Release tests/CMakeFiles/test_render.dir/test_render_autogen/mocs_compilation.cpp.o tests/CMakeFiles/test_render.dir/test_render.cpp.o | src/render/libvarender.a src/media/libvamedia.a /usr/lib/x86_64-linux-gnu/libQt6Test.so.6.4.2 /usr/lib/x86_64-linux-gnu/libavcodec.so /usr/lib/x86_64-linux-gnu/libavformat.so /usr/lib/x86_64-linux-gnu/libavutil.so /usr/lib/x86_64-linux-gnu/libswscale.so /usr/lib/x86_64-linux-gnu/libswresample.so /usr/lib/x86_64-linux-gnu/libavfilter.so src/core/libvacore.a /usr/lib/x86_64-linux-gnu/libQt6OpenGL.so.6.4.2 /usr/lib/x86_64-linux-gnu/libQt6Gui.so.6.4.2 /usr/lib/x86_64-linux-gnu/libGLX.so /usr/lib/x86_64-linux-gnu/libOpenGL.so /usr/lib/x86_64-linux-gnu/libQt6Core.so.6.4.2 || src/core/libvacore.a src/media/libvamedia.a src/render/libvarender.a tests/test_render_autogen tests/test_render_autogen_timestamp_deps
+  FLAGS = -O3 -DNDEBUG
+  LINK_LIBRARIES = src/render/libvarender.a  src/media/libvamedia.a  /usr/lib/x86_64-linux-gnu/libQt6Test.so.6.4.2  /usr/lib/x86_64-linux-gnu/libavcodec.so  /usr/lib/x86_64-linux-gnu/libavformat.so  /usr/lib/x86_64-linux-gnu/libavutil.so  /usr/lib/x86_64-linux-gnu/libswscale.so  /usr/lib/x86_64-linux-gnu/libswresample.so  /usr/lib/x86_64-linux-gnu/libavfilter.so  src/core/libvacore.a  /usr/lib/x86_64-linux-gnu/libQt6OpenGL.so.6.4.2  /usr/lib/x86_64-linux-gnu/libQt6Gui.so.6.4.2  /usr/lib/x86_64-linux-gnu/libGLX.so  /usr/lib/x86_64-linux-gnu/libOpenGL.so  /usr/lib/x86_64-linux-gnu/libQt6Core.so.6.4.2
+  OBJECT_DIR = tests/CMakeFiles/test_render.dir
+  POST_BUILD = :
+  PRE_LINK = :
+  TARGET_FILE = tests/test_render
+  TARGET_PDB = test_render.dbg
+
 
 #############################################
 # Utility command for test
@@ -866,6 +916,18 @@ build tests/test_media_autogen: phony tests/CMakeFiles/test_media_autogen tests/
 
 
 #############################################
+# Utility command for test_render_autogen_timestamp_deps
+
+build tests/test_render_autogen_timestamp_deps: phony tests/CMakeFiles/test_render_autogen_timestamp_deps src/media/libvamedia.a src/render/libvarender.a
+
+
+#############################################
+# Utility command for test_render_autogen
+
+build tests/test_render_autogen: phony tests/CMakeFiles/test_render_autogen tests/test_render_autogen/timestamp tests/test_render_autogen/mocs_compilation.cpp tests/test_render_autogen_timestamp_deps
+
+
+#############################################
 # Custom command for tests/test_core_autogen/timestamp
 
 build tests/test_core_autogen/timestamp tests/test_core_autogen/mocs_compilation.cpp | ${cmake_ninja_workdir}tests/test_core_autogen/timestamp ${cmake_ninja_workdir}tests/test_core_autogen/mocs_compilation.cpp: CUSTOM_COMMAND /usr/lib/qt6/libexec/moc || src/core/libvacore.a src/core/vacore_autogen src/core/vacore_autogen_timestamp_deps tests/test_core_autogen_timestamp_deps
@@ -882,6 +944,16 @@ build tests/test_media_autogen/timestamp tests/test_media_autogen/mocs_compilati
   COMMAND = cd /home/claude/videoapp/build/tests && /usr/bin/cmake -E cmake_autogen /home/claude/videoapp/build/tests/CMakeFiles/test_media_autogen.dir/AutogenInfo.json Release && /usr/bin/cmake -E touch /home/claude/videoapp/build/tests/test_media_autogen/timestamp && /usr/bin/cmake -E cmake_transform_depfile Ninja gccdepfile /home/claude/videoapp /home/claude/videoapp/tests /home/claude/videoapp/build /home/claude/videoapp/build/tests /home/claude/videoapp/build/tests/test_media_autogen/deps /home/claude/videoapp/build/CMakeFiles/d/c7a2a67ccbc3983a6acc5108c06b5c17ea898b6d1e86fada5bf77aae6d89194e.d
   DESC = Automatic MOC for target test_media
   depfile = /home/claude/videoapp/build/CMakeFiles/d/c7a2a67ccbc3983a6acc5108c06b5c17ea898b6d1e86fada5bf77aae6d89194e.d
+  restat = 1
+
+
+#############################################
+# Custom command for tests/test_render_autogen/timestamp
+
+build tests/test_render_autogen/timestamp tests/test_render_autogen/mocs_compilation.cpp | ${cmake_ninja_workdir}tests/test_render_autogen/timestamp ${cmake_ninja_workdir}tests/test_render_autogen/mocs_compilation.cpp: CUSTOM_COMMAND /usr/lib/qt6/libexec/moc || src/core/libvacore.a src/core/vacore_autogen src/core/vacore_autogen_timestamp_deps src/media/libvamedia.a src/media/vamedia_autogen src/media/vamedia_autogen_timestamp_deps src/render/libvarender.a src/render/varender_autogen src/render/varender_autogen_timestamp_deps tests/test_render_autogen_timestamp_deps
+  COMMAND = cd /home/claude/videoapp/build/tests && /usr/bin/cmake -E cmake_autogen /home/claude/videoapp/build/tests/CMakeFiles/test_render_autogen.dir/AutogenInfo.json Release && /usr/bin/cmake -E touch /home/claude/videoapp/build/tests/test_render_autogen/timestamp && /usr/bin/cmake -E cmake_transform_depfile Ninja gccdepfile /home/claude/videoapp /home/claude/videoapp/tests /home/claude/videoapp/build /home/claude/videoapp/build/tests /home/claude/videoapp/build/tests/test_render_autogen/deps /home/claude/videoapp/build/CMakeFiles/d/bf1d73bf3c702d1d3def1206772e80ec89a23eb3fb7aa17af66475654ead19b7.d
+  DESC = Automatic MOC for target test_render
+  depfile = /home/claude/videoapp/build/CMakeFiles/d/bf1d73bf3c702d1d3def1206772e80ec89a23eb3fb7aa17af66475654ead19b7.d
   restat = 1
 
 
@@ -908,6 +980,18 @@ build tests/CMakeFiles/test_media_autogen_timestamp_deps | ${cmake_ninja_workdir
 
 build tests/CMakeFiles/test_media_autogen | ${cmake_ninja_workdir}tests/CMakeFiles/test_media_autogen: phony tests/test_media_autogen/timestamp || src/core/libvacore.a src/core/vacore_autogen src/core/vacore_autogen_timestamp_deps src/media/libvamedia.a src/media/vamedia_autogen src/media/vamedia_autogen_timestamp_deps tests/test_media_autogen_timestamp_deps
 
+
+#############################################
+# Phony custom command for tests/CMakeFiles/test_render_autogen_timestamp_deps
+
+build tests/CMakeFiles/test_render_autogen_timestamp_deps | ${cmake_ninja_workdir}tests/CMakeFiles/test_render_autogen_timestamp_deps: phony /usr/lib/qt6/libexec/moc /usr/lib/x86_64-linux-gnu/libQt6Gui.so.6.4.2 /usr/lib/x86_64-linux-gnu/libQt6Test.so.6.4.2 src/media/libvamedia.a src/render/libvarender.a || src/core/libvacore.a src/core/vacore_autogen src/core/vacore_autogen_timestamp_deps src/media/libvamedia.a src/media/vamedia_autogen src/media/vamedia_autogen_timestamp_deps src/render/libvarender.a src/render/varender_autogen src/render/varender_autogen_timestamp_deps
+
+
+#############################################
+# Phony custom command for tests/CMakeFiles/test_render_autogen
+
+build tests/CMakeFiles/test_render_autogen | ${cmake_ninja_workdir}tests/CMakeFiles/test_render_autogen: phony tests/test_render_autogen/timestamp || src/core/libvacore.a src/core/vacore_autogen src/core/vacore_autogen_timestamp_deps src/media/libvamedia.a src/media/vamedia_autogen src/media/vamedia_autogen_timestamp_deps src/render/libvarender.a src/render/varender_autogen src/render/varender_autogen_timestamp_deps tests/test_render_autogen_timestamp_deps
+
 # =============================================================================
 # Target aliases.
 
@@ -928,6 +1012,12 @@ build test_media: phony tests/test_media
 build test_media_autogen: phony tests/test_media_autogen
 
 build test_media_autogen_timestamp_deps: phony tests/test_media_autogen_timestamp_deps
+
+build test_render: phony tests/test_render
+
+build test_render_autogen: phony tests/test_render_autogen
+
+build test_render_autogen_timestamp_deps: phony tests/test_render_autogen_timestamp_deps
 
 build vacore: phony src/core/libvacore.a
 
@@ -1009,7 +1099,7 @@ build src/render/all: phony src/render/libvarender.a
 #############################################
 # Folder: /home/claude/videoapp/build/tests
 
-build tests/all: phony tests/test_core tests/test_media
+build tests/all: phony tests/test_core tests/test_media tests/test_render
 
 # =============================================================================
 # Built-in targets
