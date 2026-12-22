@@ -1,0 +1,52 @@
+// Kamera-Rig: zwei Objektive mit Linsenmodell und Lage im Rig-System
+// (x rechts, y unten, z vorne = Master-Objektiv).
+#pragma once
+#include "geom.h"
+#include "lens.h"
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace va {
+
+enum class RigSource { Dji, Insta, Ideal };
+
+struct RigLens {
+    int track = 0;                      // Videospur dieses Objektivs
+    Lens lens;
+    dmat3 rot = dmat3(1.0);             // Rig → Objektiv
+    std::vector<dvec2> occlusion;       // Verdeckung (Gehäuse) in Spur-Pixeln
+    std::optional<dquat> camImuQ;       // Extrinsik Kamera↔IMU wie gespeichert
+};
+
+/// Vom Nutzer einstellbare Feinkorrektur und Ausrichtung (im Projekt gespeichert).
+struct Adjust {
+    std::array<double, 3> rot2 { 0, 0, 0 };   // Restdrehung Objektiv 2 (Grad yaw/pitch/roll)
+    std::array<double, 2> fscale { 1, 1 };    // Brennweitenfaktor je Objektiv
+    std::array<double, 2> gain { 1, 1 };      // Helligkeitsfaktor je Objektiv
+    bool flat = false;                         // Kamera lag flach (Objektive oben/unten), ohne Lagedaten
+    double heading = 0, levelPitch = 0, levelRoll = 0; // "vorne" und Horizont ohne Lagedaten
+    double blendDeg = 3;                       // halbe Breite der Überblendung an der Naht
+};
+
+struct Rig {
+    RigSource source = RigSource::Ideal;
+    std::string model;
+    std::string note;
+    std::vector<RigLens> lenses;   // 0 = Master (vorne/oben), 1 = zweites Objektiv
+
+    static Rig ideal(double size, double fovDeg);
+
+    /// Welt → Rig für die Ausrichtung ohne Lagedaten.
+    static dmat3 worldToRig(const Adjust& a);
+    /// Welt → Objektiv i inkl. Feinkorrektur.
+    dmat3 worldToLens(int i, const Adjust& a, const dmat3& worldToRig) const;
+    /// Linsenmodell i mit Brennweitenfaktor.
+    Lens lens(int i, const Adjust& a) const;
+    /// Optische Achse des Objektivs i im Rig.
+    dvec3 axis(int i) const;
+    /// Winkel zwischen den optischen Achsen (Grad), bei zwei Objektiven ≈ 180.
+    double axisAngleDeg() const;
+};
+
+} // namespace va

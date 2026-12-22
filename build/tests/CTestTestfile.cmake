@@ -1,0 +1,8 @@
+# CMake generated Testfile for 
+# Source directory: /home/claude/videoapp/tests
+# Build directory: /home/claude/videoapp/build/tests
+# 
+# This file includes the relevant testing commands required for 
+# testing this directory and lists subdirectories to be tested as well.
+add_test([=[core]=] "/home/claude/videoapp/build/tests/test_core")
+set_tests_properties([=[core]=] PROPERTIES  _BACKTRACE_TRIPLES "/home/claude/videoapp/tests/CMakeLists.txt;4;add_test;/home/claude/videoapp/tests/CMakeLists.txt;0;")

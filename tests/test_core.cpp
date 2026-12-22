@@ -1,0 +1,216 @@
+// Tests des Kerns: Protobuf, Geometrie, Linsenmodelle, DJI- und Insta360-Parser.
+#include <QtTest>
+#include <QFile>
+#include "core/pb.h"
+#include "core/geom.h"
+#include "core/lens.h"
+#include "core/dji.h"
+#include "core/insta.h"
+
+using namespace va;
+
+static std::vector<uint8_t> fixture(const char* name)
+{
+    QFile f(QString(VA_FIXTURES) + "/" + name);
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    QByteArray b = f.readAll();
+    return std::vector<uint8_t>(b.begin(), b.end());
+}
+
+class TestCore : public QObject {
+    Q_OBJECT
+private slots:
+    void pbMixed()
+    {
+        std::vector<uint8_t> b { 0x08, 0xAC, 0x02, 0x12, 0x02, 'a', 'b', 0x1D };
+        float f = 1.5f;
+        uint8_t fb[4];
+        memcpy(fb, &f, 4);
+        b.insert(b.end(), fb, fb + 4);
+        pb::Msg m(b.data(), b.size());
+        QCOMPARE(m.u64(1).value(), 300ull);
+        QCOMPARE(m.str(2).value(), std::string("ab"));
+        QCOMPARE(m.f64(3).value(), 1.5);
+    }
+
+    void geomV360Roundtrip()
+    {
+        dmat3 r = v360(33, -12, 7.5);
+        auto [y, p, ro] = toV360(r);
+        QVERIFY(std::abs(y - 33) < 1e-9 && std::abs(p + 12) < 1e-9 && std::abs(ro - 7.5) < 1e-9);
+        dvec3 v = rotY(90 * D2R) * dvec3(0, 0, 1);
+        QVERIFY(glm::length(v - dvec3(1, 0, 0)) < 1e-12);
+        v = rotX(90 * D2R) * dvec3(0, 1, 0);
+        QVERIFY(glm::length(v - dvec3(0, 0, 1)) < 1e-12);
+        dvec3 w(0.3, -0.2, 0.5);
+        QVERIFY(glm::length(logRot(expRot(w)) - w) < 1e-9);
+    }
+
+    void lensIdeal()
+    {
+        Lens l = Lens::ideal(3840, 200);
+        auto c = l.project(dvec3(0, 0, 1));
+        QVERIFY(c && std::abs(c->u - 1919.5) < 1e-9 && std::abs(c->v - 1919.5) < 1e-9);
+        auto e = l.project(dvec3(std::sin(100 * D2R), 0, std::cos(100 * D2R)));
+        QVERIFY(e && std::abs(e->u - 1919.5 - 1920) < 1e-6);
+        QVERIFY(!l.project(dvec3(1, 0, -0.3)));
+    }
+
+    void lensThetaPolyMonotone()
+    {
+        Lens l;
+        l.model = LensModel::ThetaPoly;
+        l.fx = 1041.74; l.fy = 1042.02; l.cx = 1926.89; l.cy = 1918.68;
+        l.k = { 0.077189, -0.028238, 0.018519, -0.008384, 0.001066 };
+        l.p = { 0.000425, -0.000588 };
+        l.w = l.h = 3840;
+        l.maxTheta = 110 * D2R;
+        double prev = 0;
+        for (int i = 1; i <= 200; ++i) {
+            double r = l.radiusAt(i * 0.5 * D2R).value();
+            QVERIFY2(r > prev, qPrintable(QString("nicht monoton bei %1°").arg(i * 0.5)));
+            prev = r;
+        }
+        double v = l.validity(110) / D2R;
+        QVERIFY2(v > 98 && v < 101, qPrintable(QString::number(v)));
+        QString g = QString::fromStdString(l.glsl("lens0"));
+        QVERIFY(g.contains("vec3 lens0(vec3 d)"));
+    }
+
+    void djiClip()
+    {
+        auto b = fixture("avata360_djmd_0.bin");
+        QVERIFY(!b.empty());
+        auto c = dji::Clip::parse(b.data(), b.size());
+        QVERIFY(c);
+        QCOMPARE(QString::fromStdString(c->product), QString("DJI Avata360"));
+        QCOMPARE(c->imuRateHz.value(), 4000u);
+        QCOMPARE(c->lroNs.value(), 4220ull);
+        QCOMPARE(c->calibSlots.size(), size_t(1));
+        const auto& s = c->calibSlots[0];
+        QVERIFY(s.family == dji::Family::RefineFar);
+        QVERIFY(std::abs(s.master.yaw + 0.588) < 0.01 && std::abs(s.slave.yaw - 179.59) < 0.01);
+        QVERIFY2(std::abs(s.master.k[4] - 0.001066) < 1e-5, "k5 fehlt");
+        QVERIFY2(std::abs(s.master.p[0] - 0.000425) < 1e-5, "p1 fehlt");
+        QCOMPARE(c->masterTrack(), 0);
+        auto rig = c->rig(3840);
+        QVERIFY(rig);
+        QCOMPARE(rig->lenses[0].track, 0);
+        dvec3 z0 = rig->axis(0), z1 = rig->axis(1);
+        QVERIFY2(z0.z > 0.999 && z1.z < -0.999, "Master +z, Slave -z erwartet");
+        QVERIFY(rig->axisAngleDeg() > 179.5);
+        double v = rig->lenses[0].lens.maxTheta / D2R;
+        QVERIFY2(v > 99 && v < 100.5, qPrintable(QString::number(v)));
+        QVERIFY(rig->lenses[0].camImuQ.has_value());
+    }
+
+    void djiFrames()
+    {
+        auto b = fixture("avata360_djmd_0.bin");
+        auto f = dji::Frame::parse(b.data(), b.size());
+        QVERIFY(f);
+        QCOMPARE(f->quats.size(), size_t(80));
+        QCOMPARE(f->tsUs, 280631100ull);
+        QCOMPARE(f->quatTsUs.value(), 280630276ull);
+        QCOMPARE(f->iso.value(), 400.0);
+        QVERIFY(f->exposure && f->exposure->first == 1 && f->exposure->second == 391);
+        // 60 Pakete der langen Aufnahme
+        auto all = fixture("avata360_0078_djmd_60.bin");
+        QFile sf(QString(VA_FIXTURES) + "/avata360_0078_djmd_60.sizes");
+        QVERIFY(sf.open(QIODevice::ReadOnly));
+        QStringList sizes = QString(sf.readAll()).split(',', Qt::SkipEmptyParts);
+        size_t off = 0;
+        int n = 0;
+        uint64_t lastTs = 0;
+        for (const QString& s : sizes) {
+            size_t sz = s.toULongLong();
+            auto fr = dji::Frame::parse(all.data() + off, sz);
+            QVERIFY(fr);
+            if (n > 0) QVERIFY(std::abs(double(fr->tsUs - lastTs) - 20000) < 200);
+            lastTs = fr->tsUs;
+            QCOMPARE(fr->quats.size(), size_t(80));
+            off += sz;
+            ++n;
+        }
+        QCOMPARE(n, 60);
+        // Körper-x zeigt in der Welt nach unten (NED −z = oben … Achse konstant über alle Bilder)
+        auto fr = dji::Frame::parse(all.data(), sizes[0].toULongLong());
+        dmat3 R = quatToMat(fr->quats[0]);
+        dvec3 bx = R * dvec3(1, 0, 0);
+        QVERIFY2(bx.z < -0.99, "Körper-x soll vertikal sein");
+    }
+
+    void instaOffsets()
+    {
+        const std::string v3 = "2_1.948170_4614.620_4611.480_4002.440_3007.490_-1.618_0.062_88.951_0.000000_0.000000_0.000000_0.38889217_1.29842639_-3.98277211_-0.00021660_-0.00273522_16000_6000_71_1.948170_4621.950_4620.520_11998.250_3016.950_1.505_-0.029_89.283_-0.000784_-0.000238_-0.031945_0.38576096_1.36168790_-4.10799646_-0.00039618_-0.00118505_16000_6000_71_197632";
+        auto o = insta::parseOffset(v3);
+        QVERIFY(o);
+        QCOMPARE(o->version, 3);
+        QCOMPARE(o->x, 4);
+        QCOMPARE(o->lenses.size(), size_t(2));
+        QVERIFY(std::abs(o->lenses[0].xi - 1.948170) < 1e-9);
+        QVERIFY(std::abs(o->lenses[1].centre[0] - 11998.25) < 1e-9);
+        QCOMPARE(o->lenses[0].coeffs.size(), size_t(5));
+        QCOMPARE(o->lenses[1].lensType, 71);
+        auto v1 = insta::parseOffset("2_2897.220_3988.260_3009.800_-1.476_0.315_89.013_2905.070_11990.850_3018.600_1.458_0.167_89.200_16000_6000_1095");
+        QVERIFY(v1 && v1->version == 0 && std::abs(v1->lenses[0].radius - 2897.22) < 1e-9);
+    }
+
+    void instaMetaAndRig()
+    {
+        auto mb = fixture("x4_meta.bin");
+        QVERIFY(!mb.empty());
+        insta::Meta m = insta::Meta::parse(mb.data(), mb.size());
+        QCOMPARE(QString::fromStdString(m.camera), QString("Insta360 X4"));
+        QVERIFY(m.offsetV3);
+        QVERIFY(m.windowCrop && m.windowCrop->srcW == 8000 && m.windowCrop->dstW == 5632);
+        QCOMPARE(m.multiTrackOrder.value(), 1u);
+        QVERIFY(m.isRawGyro);
+        QCOMPARE(m.accRangeG.value(), 32.0);
+        QCOMPARE(m.gyroRangeDps.value(), 2000.0);
+        QCOMPARE(m.firstFrameTimestampUs.value(), 2497470ll);
+        QVERIFY(std::abs(m.gyroTimestampMs.value() - 1.6) < 1e-9);
+        QVERIFY(std::abs(m.rollingShutterMs.value() - 30.76) < 0.01);
+
+        insta::File f;
+        f.meta = m;
+        auto rig = f.rig(3840);
+        QVERIFY(rig);
+        QCOMPARE(rig->lenses[0].track, 1);
+        dvec3 a0 = rig->axis(0), a1 = rig->axis(1);
+        QVERIFY2(a0.z > 0.999, "Objektiv 0 schaut nicht nach vorne");
+        QVERIFY2(a1.z < -0.999, "Objektiv 1 schaut nicht nach hinten");
+        const Lens& l0 = rig->lenses[0].lens;
+        QVERIFY2(std::abs(l0.cx - 1921.5) < 1.5, qPrintable(QString::number(l0.cx)));
+        double cyExp = (3007.49 - 184.0 + 0.5) * 3840.0 / 5632.0 - 0.5;
+        QVERIFY2(std::abs(l0.cy - cyExp) < 1.5, qPrintable(QString::number(l0.cy)));
+        QVERIFY(l0.maxTheta > 95 * D2R && l0.maxTheta <= 100 * D2R);
+        auto p = l0.project(dvec3(1, 0, 0));
+        QVERIFY(p && p->u - l0.cx > 1600 && p->u - l0.cx < 1950);
+
+        auto gb = fixture("x4_gyro_2000.bin");
+        auto imu = insta::parseGyro(gb.data(), gb.size(), m);
+        QCOMPARE(imu.size(), size_t(2000));
+        QCOMPARE(imu[0].tUs, 2279857ull);
+        QVERIFY(std::abs(double(imu[1].tUs - imu[0].tUs) - 1000) < 50);
+        // Beschleunigung in g: Betrag um 1 beim Laufen (0.5 … 2)
+        double mag = glm::length(imu[0].acc);
+        QVERIFY2(mag > 0.5 && mag < 2.5, qPrintable(QString::number(mag)));
+        auto ex = insta::parseExposure(fixture("x4_exposure.bin").data(), fixture("x4_exposure.bin").size());
+        QCOMPARE(ex.size(), size_t(271));
+        QCOMPARE(ex[0].first, 2263899ull);
+    }
+
+    void instaRealFile()
+    {
+        QString sample = QString(VA_SAMPLES) + "/insta/VID_20250316_111625_00_023.insv";
+        if (!QFile::exists(sample)) QSKIP("Beispieldatei nicht vorhanden");
+        insta::File f = insta::File::read(sample.toStdString());
+        QCOMPARE(f.imu.size(), size_t(9040));
+        QCOMPARE(f.exposure.size(), size_t(271));
+        QVERIFY(f.rig(3840));
+    }
+};
+
+QTEST_GUILESS_MAIN(TestCore)
+#include "test_core.moc"

@@ -1,4 +1,5 @@
-node_modules/
+target/
 dist/
 vendor/
 *.zip
+node_modules/
