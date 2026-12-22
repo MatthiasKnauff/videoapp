@@ -117,6 +117,10 @@ static QJsonObject adjustJson(const Adjust& a)
     o["levelPitch"] = a.levelPitch;
     o["levelRoll"] = a.levelRoll;
     o["blendDeg"] = a.blendDeg;
+    o["blendWideDeg"] = a.blendWideDeg;
+    o["seamGain"] = a.seamGain;
+    o["stickConeDeg"] = a.stickConeDeg;
+    o["stickDir"] = QJsonArray { a.stickDir[0], a.stickDir[1], a.stickDir[2] };
     return o;
 }
 static Adjust adjustFrom(const QJsonObject& o)
@@ -134,6 +138,11 @@ static Adjust adjustFrom(const QJsonObject& o)
     a.levelPitch = o["levelPitch"].toDouble(a.levelPitch);
     a.levelRoll = o["levelRoll"].toDouble(a.levelRoll);
     a.blendDeg = o["blendDeg"].toDouble(a.blendDeg);
+    a.blendWideDeg = o["blendWideDeg"].toDouble(a.blendWideDeg);
+    a.seamGain = o["seamGain"].toBool(a.seamGain);
+    a.stickConeDeg = o["stickConeDeg"].toDouble(a.stickConeDeg);
+    if (o["stickDir"].isArray() && o["stickDir"].toArray().size() == 3)
+        for (int i = 0; i < 3; ++i) a.stickDir[size_t(i)] = o["stickDir"].toArray()[i].toDouble();
     return a;
 }
 

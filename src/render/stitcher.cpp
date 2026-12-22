@@ -77,8 +77,12 @@ uniform int uRange, uMatrix;
 uniform float uGain0, uGain1, uBlend, uMaxTheta0, uMaxTheta1, uExposure;
 uniform int uIn, uOut, uUseLut, uMirror;
 uniform float uFov, uAspect, uBright, uContrast, uSat;
+uniform sampler2D uSeam;     // log2(L1/L0) je Azimut um die Naht (Rig-xy-Ebene)
+uniform int uSeamOn, uProbe;
+uniform vec3 uStick;         // Stick-Richtung im Rig-System
+uniform float uStickCos;     // cos(Kegel), 2.0 = aus
 
-// Catmull-Rom über 4 bilineare Abtastungen
+// Catmull-Rom über 4 bilineare Abtastungen (Stufe 0)
 vec4 bicubic(sampler2D t, vec2 uv, vec2 texSize) {
   vec2 pos = uv * texSize - 0.5;
   vec2 f = fract(pos);
@@ -92,15 +96,15 @@ vec4 bicubic(sampler2D t, vec2 uv, vec2 texSize) {
   vec2 tc0 = (tc - 1.0) / texSize;
   vec2 tc3 = (tc + 2.0) / texSize;
   vec2 tc12 = (tc + off12) / texSize;
-  vec4 c = texture(t, vec2(tc0.x, tc0.y)) * w0.x * w0.y
-         + texture(t, vec2(tc12.x, tc0.y)) * w12.x * w0.y
-         + texture(t, vec2(tc3.x, tc0.y)) * w3.x * w0.y
-         + texture(t, vec2(tc0.x, tc12.y)) * w0.x * w12.y
-         + texture(t, vec2(tc12.x, tc12.y)) * w12.x * w12.y
-         + texture(t, vec2(tc3.x, tc12.y)) * w3.x * w12.y
-         + texture(t, vec2(tc0.x, tc3.y)) * w0.x * w3.y
-         + texture(t, vec2(tc12.x, tc3.y)) * w12.x * w3.y
-         + texture(t, vec2(tc3.x, tc3.y)) * w3.x * w3.y;
+  vec4 c = textureLod(t, vec2(tc0.x, tc0.y), 0.0) * w0.x * w0.y
+         + textureLod(t, vec2(tc12.x, tc0.y), 0.0) * w12.x * w0.y
+         + textureLod(t, vec2(tc3.x, tc0.y), 0.0) * w3.x * w0.y
+         + textureLod(t, vec2(tc0.x, tc12.y), 0.0) * w0.x * w12.y
+         + textureLod(t, vec2(tc12.x, tc12.y), 0.0) * w12.x * w12.y
+         + textureLod(t, vec2(tc3.x, tc12.y), 0.0) * w3.x * w12.y
+         + textureLod(t, vec2(tc0.x, tc3.y), 0.0) * w0.x * w3.y
+         + textureLod(t, vec2(tc12.x, tc3.y), 0.0) * w12.x * w3.y
+         + textureLod(t, vec2(tc3.x, tc3.y), 0.0) * w3.x * w3.y;
   return c;
 }
 
@@ -115,29 +119,37 @@ vec3 yuvToRgb(float y, float u, float v) {
 )GLSL";
 
 static const char* FRAG_MAIN = R"GLSL(
+uniform float uLowLod;      // Mipmap-Stufe des Grobbands
+uniform float uBlendWide;   // halbe Breite der Überblendung des Grobbands
 vec3 fetchYuv(sampler2D Y, sampler2D U, sampler2D V, vec2 uv) {
   float y = bicubic(Y, uv, uTexPx).r * uYuvScale;
-  float u = texture(U, uv).r * uYuvScale;
-  float v = texture(V, uv).r * uYuvScale;
+  float u = textureLod(U, uv, 0.0).r * uYuvScale;
+  float v = textureLod(V, uv, 0.0).r * uYuvScale;
+  return yuvToRgb(y, u, v);
+}
+vec3 fetchYuvLow(sampler2D Y, sampler2D U, sampler2D V, vec2 uv) {
+  float y = textureLod(Y, uv, uLowLod).r * uYuvScale;
+  float u = textureLod(U, uv, max(uLowLod - 1.0, 0.0)).r * uYuvScale;
+  float v = textureLod(V, uv, max(uLowLod - 1.0, 0.0)).r * uYuvScale;
   return yuvToRgb(y, u, v);
 }
 
-vec3 sampleLens(int i, vec3 dRig, out float w, out float theta) {
+// Objektiv i: Texturkoordinate, Gewicht (Maske, Rand) und Winkel zur Achse
+bool lensUv(int i, vec3 dRig, out vec2 uv, out float w, out float theta) {
   vec3 dl = (i == 0 ? uRot0 : uRot1) * dRig;
   vec3 p = (i == 0 ? lens0(dl) : lens1(dl));
-  w = 0.0; theta = 1e9;
-  if (p.z < 0.0) return vec3(0.0);
+  w = 0.0; theta = 1e9; uv = vec2(0.0);
+  if (p.z < 0.0) return false;
   vec2 lp = p.xy;
-  if (lp.x < 0.0 || lp.y < 0.0 || lp.x > uLensPx.x - 1.0 || lp.y > uLensPx.y - 1.0) return vec3(0.0);
+  if (lp.x < 0.0 || lp.y < 0.0 || lp.x > uLensPx.x - 1.0 || lp.y > uLensPx.y - 1.0) return false;
   vec2 muv = (lp + 0.5) / uLensPx;
   float m = (i == 0) ? texture(uM0, muv).r : texture(uM1, muv).r;
   float mt = (i == 0 ? uMaxTheta0 : uMaxTheta1);
   m *= 1.0 - smoothstep(mt - 0.03, mt, p.z);
-  if (m <= 0.0005) return vec3(0.0);
-  vec2 uv = (lp + (i == 0 ? uOff0 : uOff1) + 0.5) / uTexPx;
+  if (m <= 0.0005) return false;
+  uv = (lp + (i == 0 ? uOff0 : uOff1) + 0.5) / uTexPx;
   w = m; theta = p.z;
-  if (i == 0) return fetchYuv(uY0, uU0, uV0, uv);
-  return fetchYuv(uY1, uU1, uV1, uv);
+  return true;
 }
 
 void main() {
@@ -160,24 +172,70 @@ void main() {
     dView = normalize(vec3(ndc.x * uTanHalf.x, ndc.y * uTanHalf.y, 1.0));
   }
   vec3 dRig = uRigFromView * dView;
-  float w0, w1, t0, t1;
-  vec3 c0 = sampleLens(0, dRig, w0, t0);
-  vec3 c1 = sampleLens(1, dRig, w1, t1);
-  if (w0 > 0.0 && w1 > 0.0) {
-    float s = smoothstep(-uBlend, uBlend, t1 - t0);
-    w0 *= s; w1 *= (1.0 - s);
+  if (uProbe == 1) {
+    // Messpass: Richtung aus dem Überlappring (Azimut über x, Neigung ±4° über y)
+    float phi = vUv.x * 6.28318531;
+    float del = (vUv.y - 0.5) * 0.1396;
+    dRig = vec3(cos(phi) * cos(del), sin(phi) * cos(del), sin(del));
   }
-  float ws = w0 + w1;
-  if (ws < 1e-5) { fragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  vec2 uv0, uv1;
+  float w0, w1, t0, t1;
+  bool ok0 = lensUv(0, dRig, uv0, w0, t0);
+  bool ok1 = lensUv(1, dRig, uv1, w1, t1);
+  vec3 c0 = ok0 ? fetchYuv(uY0, uU0, uV0, uv0) : vec3(0.0);
+  vec3 c1 = ok1 ? fetchYuv(uY1, uU1, uV1, uv1) : vec3(0.0);
+  if (uProbe == 1) {
+    float l0 = dot(decodeInput(c0, uIn) * uGain0, vec3(0.2627, 0.6780, 0.0593));
+    float l1 = dot(decodeInput(c1, uIn) * uGain1, vec3(0.2627, 0.6780, 0.0593));
+    float ok = (w0 > 0.3 && w1 > 0.3 && max(c0.r, max(c0.g, c0.b)) < 0.97 && max(c1.r, max(c1.g, c1.b)) < 0.97) ? 1.0 : 0.0;
+    fragColor = vec4(l0, l1, ok, 1.0);
+    return;
+  }
+  float blend = uBlend, blendWide = uBlendWide;
+  if (uStickCos < 1.5) {
+    // im Stick-Kegel: Naht genau auf gleichen Winkel, kaum Überblendung – der Stick liegt hinter beiden Objektiven
+    float k = smoothstep(uStickCos - 0.08, uStickCos, dot(normalize(dRig), uStick));
+    blend = mix(uBlend, 0.004, k);
+    blendWide = mix(uBlendWide, 0.01, k);
+  }
+  // Gewichte Feinband (schmal) und Grobband (breit)
+  float n0 = w0, n1 = w1, b0 = w0, b1 = w1;
+  if (w0 > 0.0 && w1 > 0.0) {
+    float d = t1 - t0;
+    float sn = smoothstep(-blend, blend, d);
+    float sw = smoothstep(-blendWide, blendWide, d);
+    n0 *= sn; n1 *= (1.0 - sn);
+    b0 *= sw; b1 *= (1.0 - sw);
+  }
+  float ns = n0 + n1, bs = b0 + b1;
+  if (ns < 1e-5) { fragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  // Belichtungsangleich: Verhältnis an der Naht je Azimut, Korrektur rampt vom Objektivzentrum zur Naht (halb/halb)
+  float g0 = 1.0, g1 = 1.0;
+  if (uSeamOn == 1) {
+    float phi = atan(dRig.y, dRig.x) / 6.28318531 + 0.5;
+    float lg = texture(uSeam, vec2(phi, 0.5)).r;
+    g0 = exp2(lg * 0.5 * smoothstep(0.6, 1.5708, t0));
+    g1 = exp2(-lg * 0.5 * smoothstep(0.6, 1.5708, t1));
+  }
   vec3 outc;
   if (uUseLut == 1) {
     vec3 l0 = texture(uLut, c0).rgb;
     vec3 l1 = texture(uLut, c1).rgb;
-    outc = (w0 * l0 + w1 * l1) / ws;
+    outc = (n0 * l0 + n1 * l1) / ns;
   } else {
-    vec3 lin0 = decodeInput(c0, uIn) * uGain0;
-    vec3 lin1 = decodeInput(c1, uIn) * uGain1;
-    vec3 lin = (w0 * lin0 + w1 * lin1) / ws;
+    vec3 lin0 = decodeInput(c0, uIn) * (uGain0 * g0);
+    vec3 lin1 = decodeInput(c1, uIn) * (uGain1 * g1);
+    vec3 lin;
+    if (b0 > 0.0 && b1 > 0.0) {
+      // Zwei Bänder: Grobstruktur breit überblenden, Feinstruktur schmal
+      vec3 lo0 = decodeInput(ok0 ? fetchYuvLow(uY0, uU0, uV0, uv0) : vec3(0.0), uIn) * (uGain0 * g0);
+      vec3 lo1 = decodeInput(ok1 ? fetchYuvLow(uY1, uU1, uV1, uv1) : vec3(0.0), uIn) * (uGain1 * g1);
+      vec3 hi = (n0 * (lin0 - lo0) + n1 * (lin1 - lo1)) / ns;
+      vec3 lo = (b0 * lo0 + b1 * lo1) / bs;
+      lin = max(hi + lo, 0.0);
+    } else {
+      lin = (n0 * lin0 + n1 * lin1) / ns;
+    }
     outc = encodeOutput(lin, uOut, uExposure);
   }
   // Regler: Helligkeit, Kontrast, Sättigung (auf dem Ausgabebild)
@@ -270,6 +328,23 @@ bool Stitcher::init(std::string* error)
         for (auto& x : t) x = makeTexture();
     for (auto& m : mask_) m = makeTexture();
     glGenFramebuffers(1, &fbo_);
+    glGenFramebuffers(1, &probeFbo_);
+    glGenTextures(1, &probeTex_);
+    glBindTexture(GL_TEXTURE_2D, probeTex_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, kSeamN, kSeamRows, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glBindFramebuffer(GL_FRAMEBUFFER, probeFbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, probeTex_, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glGenTextures(1, &seamTex_);
+    glBindTexture(GL_TEXTURE_2D, seamTex_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    std::vector<float> zero(kSeamN, 0.f);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, kSeamN, 1, 0, GL_RED, GL_FLOAT, zero.data());
     ready_ = true;
     return true;
 }
@@ -470,17 +545,17 @@ void Stitcher::uploadPlane(GLuint tex, const uint8_t* data, int w, int h, int bp
     if (bps == 2) glTexImage2D(GL_TEXTURE_2D, 0, GL_R16, w, h, 0, GL_RED, GL_UNSIGNED_SHORT, data);
     else glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, data);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    // Mipmaps für das Grobband der Zwei-Band-Überblendung
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glGenerateMipmap(GL_TEXTURE_2D);
 }
 
-bool Stitcher::upload(const media::Frame& a0, const media::Frame& b0, bool sideBySide)
+bool Stitcher::upload(const media::Frame& a, const media::Frame& b, bool sideBySide, bool sbsLensOrder)
 {
-    if (!ready_ || a0.empty()) return false;
-    // Textur 0 gehört zu Kalibrier-Objektiv 0 – das kann auf Spur 1 liegen (Insta360: pano_record_multi_track_order)
-    bool swap = !sideBySide && rig_.lenses.size() >= 2 && rig_.lenses[0].track == 1;
-    const media::Frame& a = swap ? b0 : a0;
-    const media::Frame& b = swap ? a0 : b0;
-    if (a.empty()) return false;
+    if (!ready_ || a.empty()) return false;
     sbs_ = sideBySide;
+    sbsLensOrder_ = sbsLensOrder;
     texW_ = a.width;
     texH_ = a.height;
     bitDepth_ = a.bitDepth;
@@ -597,7 +672,8 @@ bool Stitcher::render(const View& view, const ColorSettings& cs, int targetFbo)
     double lensW = trackW_;
     glUniform2f(U("uTexPx"), float(texW_), float(texH_));
     glUniform2f(U("uLensPx"), float(lensW), float(trackH_));
-    int t0 = rig_.lenses[0].track, t1 = rig_.lenses[1].track;
+    // side-by-side: Vorschau-Proxys liegen in Objektiv-Reihenfolge (links = Objektiv 0), Originaldateien in Spur-Reihenfolge
+    int t0 = sbsLensOrder_ ? 0 : rig_.lenses[0].track, t1 = sbsLensOrder_ ? 1 : rig_.lenses[1].track;
     glUniform2f(U("uOff0"), sbs_ ? float(t0 == 1 ? lensW : 0) : 0.f, 0.f);
     glUniform2f(U("uOff1"), sbs_ ? float(t1 == 1 ? lensW : 0) : 0.f, 0.f);
     glUniform1f(U("uYuvScale"), bitDepth_ > 8 ? 65535.0f / 1023.0f : 1.0f);
@@ -606,6 +682,21 @@ bool Stitcher::render(const View& view, const ColorSettings& cs, int targetFbo)
     glUniform1f(U("uGain0"), float(gain_[0]));
     glUniform1f(U("uGain1"), float(gain_[1]));
     glUniform1f(U("uBlend"), float(std::max(0.2, adj_.blendDeg) * D2R));
+    glUniform1f(U("uBlendWide"), float(std::max(adj_.blendDeg, adj_.blendWideDeg) * D2R));
+    // Grobband: Mipmap-Stufe so, dass ein Texel etwa 1° deckt (Objektivbild ~200° breit)
+    glUniform1f(U("uLowLod"), float(std::clamp(std::log2(std::max(1.0, trackW_ / 200.0)), 0.0, 8.0)));
+    glActiveTexture(GL_TEXTURE9);
+    glBindTexture(GL_TEXTURE_2D, seamTex_);
+    glUniform1i(U("uSeam"), 9);
+    glUniform1i(U("uSeamOn"), adj_.seamGain && single_ < 0 ? 1 : 0);
+    glUniform1i(U("uProbe"), 0);
+    {
+        dvec3 sd(adj_.stickDir[0], adj_.stickDir[1], adj_.stickDir[2]);
+        double n = glm::length(sd);
+        if (n > 1e-9) sd /= n;
+        glUniform3f(U("uStick"), float(sd.x), float(sd.y), float(sd.z));
+        glUniform1f(U("uStickCos"), adj_.stickConeDeg > 0 ? float(std::cos(adj_.stickConeDeg * D2R)) : 2.0f);
+    }
     glUniform1f(U("uMaxTheta0"), float(rig_.lens(0, adj_).maxTheta));
     glUniform1f(U("uMaxTheta1"), float(rig_.lens(1, adj_).maxTheta));
     glUniform1f(U("uExposure"), float(cs.exposure));
@@ -621,10 +712,82 @@ bool Stitcher::render(const View& view, const ColorSettings& cs, int targetFbo)
         glUniform1f(U("uZoom"), float(std::clamp(hf / 90.0, 0.1, 1.0)));
         glUniform1f(U("uRollRad"), float(roll * D2R));
     }
+    if (adj_.seamGain && single_ < 0) {
+        analyzeSeam(U("uProbe"));
+        // Ziel wieder binden
+        glBindFramebuffer(GL_FRAMEBUFFER, targetFbo < 0 ? fbo_ : GLuint(targetFbo));
+        glViewport(0, 0, w, h);
+    }
     glBindVertexArray(vao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
     return true;
+}
+
+void Stitcher::analyzeSeam(GLint uProbeLoc)
+{
+    glBindFramebuffer(GL_FRAMEBUFFER, probeFbo_);
+    glViewport(0, 0, kSeamN, kSeamRows);
+    glUniform1i(uProbeLoc, 1);
+    glBindVertexArray(vao_);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+    glUniform1i(uProbeLoc, 0);
+    std::vector<float> px(size_t(kSeamN) * kSeamRows * 4);
+    glReadPixels(0, 0, kSeamN, kSeamRows, GL_RGBA, GL_FLOAT, px.data());
+    // je Azimut: log2(L1/L0) über die gültigen Zeilen
+    std::vector<float> lg(kSeamN, 0.f);
+    std::vector<int> ok(kSeamN, 0);
+    for (int x = 0; x < kSeamN; ++x) {
+        double s0 = 0, s1 = 0;
+        int n = 0;
+        for (int y = 0; y < kSeamRows; ++y) {
+            const float* p = &px[(size_t(y) * kSeamN + x) * 4];
+            if (p[2] < 0.5f || p[0] < 1e-4f || p[1] < 1e-4f) continue;
+            s0 += p[0];
+            s1 += p[1];
+            ++n;
+        }
+        if (n >= 2) {
+            lg[x] = float(std::clamp(std::log2(s1 / s0), -2.0, 2.0));
+            ok[x] = 1;
+        }
+    }
+    // Lücken (gesättigt/verdeckt) vom nächsten gültigen Nachbarn füllen
+    int valid = 0;
+    for (int v : ok) valid += v;
+    if (valid == 0) return;
+    for (int x = 0; x < kSeamN; ++x) {
+        if (ok[x]) continue;
+        for (int d = 1; d < kSeamN; ++d) {
+            int a = (x - d + kSeamN) % kSeamN, b = (x + d) % kSeamN;
+            if (ok[a] || ok[b]) {
+                lg[x] = ok[a] && ok[b] ? 0.5f * (lg[a] + lg[b]) : (ok[a] ? lg[a] : lg[b]);
+                break;
+            }
+        }
+    }
+    // zirkulär glätten (σ ≈ 2 Felder ≈ 11°)
+    std::vector<float> sm(kSeamN, 0.f);
+    for (int x = 0; x < kSeamN; ++x) {
+        double acc = 0, wsum = 0;
+        for (int d = -5; d <= 5; ++d) {
+            double wgt = std::exp(-0.5 * d * d / 4.0);
+            acc += wgt * lg[(x + d + kSeamN) % kSeamN];
+            wsum += wgt;
+        }
+        sm[x] = float(acc / wsum);
+    }
+    // zeitlich glätten (kein Flackern)
+    if (!seamValid_ || seamLog_.size() != size_t(kSeamN)) {
+        seamLog_ = sm;
+        seamValid_ = true;
+    } else {
+        for (int x = 0; x < kSeamN; ++x) seamLog_[x] = 0.7f * seamLog_[x] + 0.3f * sm[x];
+    }
+    glActiveTexture(GL_TEXTURE9);
+    glBindTexture(GL_TEXTURE_2D, seamTex_);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kSeamN, 1, GL_RED, GL_FLOAT, seamLog_.data());
 }
 
 bool Stitcher::readPixels(std::vector<uint16_t>& out, bool withAlpha)

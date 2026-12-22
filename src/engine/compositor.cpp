@@ -287,7 +287,7 @@ bool Compositor::renderSourceInto(Target& t, const std::shared_ptr<Source>& src,
         return false;
     }
     render::Stitcher& st = stitcherFor(src, *pl);
-    if (changed || true) st.upload(pl->frame(0), pl->frame(1), pl->sideBySide());
+    if (changed || true) st.upload(pl->frame(0), pl->frame(1), pl->sideBySide(), pl->usingProxy());
     if (!ensureTarget(t, outW_, outH_)) {
         if (error) *error = "Framebuffer";
         return false;
@@ -353,7 +353,7 @@ bool Compositor::renderInto(Target& t, const Clip& clip, double clipTime, std::s
         return false;
     }
     render::Stitcher& st = stitcherFor(src, *pl);
-    st.upload(pl->frame(0), pl->frame(1), pl->sideBySide());
+    st.upload(pl->frame(0), pl->frame(1), pl->sideBySide(), pl->usingProxy());
     if (!ensureTarget(t, outW_, outH_)) return false;
     render::View v;
     v.width = outW_;

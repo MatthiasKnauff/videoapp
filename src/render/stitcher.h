@@ -71,8 +71,9 @@ public:
     bool setRig(const Rig& rig, const Adjust& adj, int lensW, int lensH, std::string* error = nullptr);
     /// Quelle mit einer Spur (Rundumbild oder flaches Video) statt Rig.
     bool setSingle(SingleKind kind, int w, int h, std::string* error = nullptr);
-    /// Objektivbilder hochladen (je Objektiv ein Bild der zugehörigen Spur; bei side-by-side gleiche Quelle).
-    bool upload(const media::Frame& lens0, const media::Frame& lens1, bool sideBySide = false);
+    /// Objektivbilder hochladen: lens0/lens1 = Bild von Kalibrier-Objektiv 0/1 (MediaItem::trackIndex ist schon in dieser
+    /// Reihenfolge). Side-by-side: eine Textur; sbsLensOrder = links Objektiv 0 (Proxy) statt Spur-Reihenfolge (Original).
+    bool upload(const media::Frame& lens0, const media::Frame& lens1, bool sideBySide = false, bool sbsLensOrder = false);
     /// 3D-LUT laden (.cube) für ColorSettings::useLut.
     bool loadLut(const std::string& path, std::string* error = nullptr);
     /// Rendern in den eigenen Framebuffer (RGBA16) bzw. in den aktuell gebundenen (fbo < 0).
@@ -98,12 +99,19 @@ private:
     GLuint prog_ = 0, vao_ = 0, fbo_ = 0, outTex_ = 0, lut_ = 0;
     GLuint tex_[2][3] { { 0, 0, 0 }, { 0, 0, 0 } };
     GLuint mask_[2] { 0, 0 };
+    // Belichtungsangleich an der Naht: Messpass (Überlappring, N Azimute × R Zeilen) → log2-Verhältnis je Azimut
+    static constexpr int kSeamN = 64, kSeamRows = 6;
+    GLuint probeFbo_ = 0, probeTex_ = 0, seamTex_ = 0;
+    std::vector<float> seamLog_;    // zeitlich geglättet
+    bool seamValid_ = false;
+    void analyzeSeam(GLint uProbeLoc);
+    void resetSeam() { seamValid_ = false; }
     int outW_ = 0, outH_ = 0;
     int trackW_ = 0, trackH_ = 0;   // Objektivbild
     int texW_ = 0, texH_ = 0;       // hochgeladene Textur (side-by-side: doppelt so breit)
     int bitDepth_ = 8;
     bool fullRange_ = false;
-    bool sbs_ = false;
+    bool sbs_ = false, sbsLensOrder_ = false;
     std::string frameSpace_;
     Rig rig_;
     Adjust adj_;

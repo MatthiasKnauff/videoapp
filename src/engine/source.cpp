@@ -89,8 +89,12 @@ MediaItem inspectFile(const QString& path, QString* error)
                 auto clip = dji::Clip::parse(pk[0].second.data(), pk[0].second.size());
                 if (clip) {
                     m.model = QString::fromStdString(clip->modelName());
-                    if (auto rig = clip->rig(m.sideBySide ? m.width / 2.0 : m.width)) m.rigNote = QString::fromStdString(rig->note);
-                    else m.rigNote = "DJI: keine Kalibrierdaten in der Datei";
+                    if (auto rig = clip->rig(m.sideBySide ? m.width / 2.0 : m.width)) {
+                        m.rigNote = QString::fromStdString(rig->note);
+                        // Spuren in Objektiv-Reihenfolge (trackIndex[i] = Spur von Kalibrier-Objektiv i)
+                        if (!m.sideBySide && rig->lenses.size() >= 2)
+                            for (int i = 0; i < 2; ++i) m.trackIndex[i] = pr.video[size_t(rig->lenses[size_t(i)].track)].index;
+                    } else m.rigNote = "DJI: keine Kalibrierdaten in der Datei";
                     m.hasAttitude = clip->imuRateHz.has_value() || !pk[0].second.empty();
                 }
             } else {
@@ -101,10 +105,14 @@ MediaItem inspectFile(const QString& path, QString* error)
             try {
                 insta::File f = insta::File::read(path.toStdString());
                 m.model = QString::fromStdString(f.meta.camera);
-                if (auto rig = f.rig(m.sideBySide ? m.width / 2.0 : m.width)) m.rigNote = QString::fromStdString(rig->note);
-                else m.rigNote = "Insta360: keine Kalibrierdaten in der Datei";
+                if (auto rig = f.rig(m.sideBySide ? m.width / 2.0 : m.width)) {
+                    m.rigNote = QString::fromStdString(rig->note);
+                    if (!m.sideBySide && rig->lenses.size() >= 2)
+                        for (int i = 0; i < 2; ++i) m.trackIndex[i] = pr.video[size_t(rig->lenses[size_t(i)].track)].index;
+                } else m.rigNote = "Insta360: keine Kalibrierdaten in der Datei";
                 m.hasAttitude = f.imu.size() > 10 && !f.exposure.empty();
                 m.adjust.flat = true;
+                m.adjust.stickConeDeg = 25; // Selfie-Stick an der Kameraunterseite ausblenden
             } catch (const std::exception& e) {
                 m.rigNote = QString("Insta360: ") + e.what();
             }

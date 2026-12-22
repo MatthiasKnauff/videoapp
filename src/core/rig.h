@@ -26,7 +26,11 @@ struct Adjust {
     std::array<double, 2> gain { 1, 1 };      // Helligkeitsfaktor je Objektiv
     bool flat = false;                         // Kamera lag flach (Objektive oben/unten), ohne Lagedaten
     double heading = 0, levelPitch = 0, levelRoll = 0; // "vorne" und Horizont ohne Lagedaten
-    double blendDeg = 3;                       // halbe Breite der Überblendung an der Naht
+    double blendDeg = 2;                       // halbe Breite der Überblendung an der Naht (Feinstruktur)
+    double blendWideDeg = 15;                  // halbe Breite der Überblendung der Grobstruktur (Zwei-Band)
+    bool seamGain = true;                      // Belichtungsangleich an der Naht (je Azimut, aus der Überlappung gemessen)
+    double stickConeDeg = 0;                   // Selfie-Stick ausblenden: Kegel (halber Öffnungswinkel) um stickDir, 0 = aus
+    std::array<double, 3> stickDir { 0, 1, 0 }; // Richtung des Sticks im Rig-System (Insta360: Kameraunterseite = +y im Bild von Objektiv 0)
 };
 
 struct Rig {
