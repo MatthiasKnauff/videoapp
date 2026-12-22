@@ -17,6 +17,12 @@
 			null
 		],
 		[
+			"/home/claude/videoapp/src/core/imu.h",
+			"Mu",
+			"EWIEGA46WW/moc_imu.cpp",
+			null
+		],
+		[
 			"/home/claude/videoapp/src/core/insta.h",
 			"Mu",
 			"EWIEGA46WW/moc_insta.cpp",
@@ -38,6 +44,12 @@
 			"/home/claude/videoapp/src/core/rig.h",
 			"Mu",
 			"EWIEGA46WW/moc_rig.cpp",
+			null
+		],
+		[
+			"/home/claude/videoapp/src/core/stabilize.h",
+			"Mu",
+			"EWIEGA46WW/moc_stabilize.cpp",
 			null
 		]
 	],
@@ -99,10 +111,12 @@
 	"SOURCES" : 
 	[
 		[ "/home/claude/videoapp/src/core/dji.cpp", "Mu", null ],
+		[ "/home/claude/videoapp/src/core/imu.cpp", "Mu", null ],
 		[ "/home/claude/videoapp/src/core/insta.cpp", "Mu", null ],
 		[ "/home/claude/videoapp/src/core/lens.cpp", "Mu", null ],
 		[ "/home/claude/videoapp/src/core/pb.cpp", "Mu", null ],
-		[ "/home/claude/videoapp/src/core/rig.cpp", "Mu", null ]
+		[ "/home/claude/videoapp/src/core/rig.cpp", "Mu", null ],
+		[ "/home/claude/videoapp/src/core/stabilize.cpp", "Mu", null ]
 	],
 	"VERBOSITY" : 0
 }

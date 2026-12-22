@@ -2,10 +2,12 @@
   /home/claude/videoapp/build/tests/test_core_autogen/moc_predefs.h \
   /home/claude/videoapp/src/core/dji.h \
   /home/claude/videoapp/src/core/geom.h \
+  /home/claude/videoapp/src/core/imu.h \
   /home/claude/videoapp/src/core/insta.h \
   /home/claude/videoapp/src/core/lens.h \
   /home/claude/videoapp/src/core/pb.h \
   /home/claude/videoapp/src/core/rig.h \
+  /home/claude/videoapp/src/core/stabilize.h \
   /usr/include/alloca.h \
   /usr/include/asm-generic/errno-base.h \
   /usr/include/asm-generic/errno.h \

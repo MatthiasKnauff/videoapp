@@ -20,6 +20,9 @@ if("${CONFIG}" STREQUAL "" OR "${CONFIG}" STREQUAL "Release")
   "src/render/varender_autogen"
   "tests/CMakeFiles/test_core_autogen.dir/AutogenUsed.txt"
   "tests/CMakeFiles/test_core_autogen.dir/ParseCache.txt"
+  "tests/CMakeFiles/test_media_autogen.dir/AutogenUsed.txt"
+  "tests/CMakeFiles/test_media_autogen.dir/ParseCache.txt"
   "tests/test_core_autogen"
+  "tests/test_media_autogen"
   )
 endif()

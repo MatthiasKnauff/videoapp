@@ -6,6 +6,8 @@
 #include "core/lens.h"
 #include "core/dji.h"
 #include "core/insta.h"
+#include "core/imu.h"
+#include "core/stabilize.h"
 
 using namespace va;
 
@@ -201,6 +203,79 @@ private slots:
         QCOMPARE(ex[0].first, 2263899ull);
     }
 
+
+    void attitudeDji()
+    {
+        auto all = fixture("avata360_0078_djmd_60.bin");
+        QFile sf(QString(VA_FIXTURES) + "/avata360_0078_djmd_60.sizes");
+        QVERIFY(sf.open(QIODevice::ReadOnly));
+        QStringList sizes = QString(sf.readAll()).split(',', Qt::SkipEmptyParts);
+        std::vector<dji::Frame> frames;
+        size_t off = 0;
+        for (const QString& s : sizes) {
+            size_t sz = s.toULongLong();
+            frames.push_back(*dji::Frame::parse(all.data() + off, sz));
+            off += sz;
+        }
+        AttitudeTrack t = AttitudeTrack::fromDji(frames, 4000);
+        QCOMPARE(t.size(), size_t(60 * 80));
+        QVERIFY(t.endUs() - t.startUs() > 1.15e6 && t.endUs() - t.startUs() < 1.25e6);
+        // Master-Objektiv (rig z) schaut im Schwebeflug nach oben: W-oben = (0,−1,0)
+        dvec3 up = t.matAt(t.startUs() + 500000) * dvec3(0, 0, 1);
+        QVERIFY2(up.y < -0.99, qPrintable(QString("%1 %2 %3").arg(up.x).arg(up.y).arg(up.z)));
+        // Stabilisierung: Kurs über 1 s nahezu konstant (Drohne hält die Richtung)
+        FrameClock clock;
+        for (size_t i = 0; i < frames.size(); ++i) clock.add(i / 50.0, double(frames[i].tsUs));
+        Adjust adj;
+        adj.flat = true;
+        Stabilizer st(&t, &clock, adj, StabSettings { StabMode::HorizonFollow, 0.5 });
+        std::vector<double> times;
+        for (size_t i = 0; i < frames.size(); ++i) times.push_back(i / 50.0);
+        st.prepare(times);
+        QVERIFY(st.active());
+        double h0 = st.heading(0), h1 = st.heading(59);
+        QVERIFY2(std::abs(h1 - h0) < 2 * D2R, qPrintable(QString::number((h1 - h0) / D2R)));
+        // Mit Stabilisierung zeigt die Ansicht (Blick geradeaus) waagerecht: Richtung in W hat y ≈ 0
+        dmat3 M = st.rigFromView(10, 0, 0, 0);
+        dvec3 dRig = M * dvec3(0, 0, 1);
+        dvec3 dW = t.matAt(clock.toCamera(times[10])) * dRig;
+        QVERIFY2(std::abs(dW.y) < 0.02, qPrintable(QString::number(dW.y)));
+    }
+
+    void attitudeInsta()
+    {
+        auto mb = fixture("x4_meta.bin");
+        insta::Meta m = insta::Meta::parse(mb.data(), mb.size());
+        auto gb = fixture("x4_gyro_2000.bin");
+        auto imu = insta::parseGyro(gb.data(), gb.size(), m);
+        AttitudeTrack t = AttitudeTrack::fromInsta(imu);
+        QVERIFY(t.size() > 1900);
+        // Beschleunigung im Mittel entgegen der Schwerkraft: gemessenes "oben" in W nahe (0,−1,0)
+        dvec3 acc(0.0);
+        dmat3 raw2rig = AttitudeTrack::instaRawToRig();
+        for (size_t i = 0; i < imu.size(); ++i) acc += t.matAt(double(imu[i].tUs)) * (raw2rig * imu[i].acc);
+        acc = glm::normalize(acc);
+        QVERIFY2(acc.y < -0.9, qPrintable(QString("%1 %2 %3").arg(acc.x).arg(acc.y).arg(acc.z)));
+        // Am Ende der 2 s kippt die Kamera in die Senkrechte: Objektiv 0 (Spur 1, Himmel) schaut nach oben
+        dvec3 z0 = t.matAt(double(imu[1990].tUs)) * dvec3(0, 0, 1);
+        QVERIFY2(z0.y < -0.5, qPrintable(QString::number(z0.y)));
+    }
+
+    void smoothing()
+    {
+        std::vector<double> a { 3.0, -3.0, 3.1, -3.1 };
+        unwrapAngles(a);
+        for (size_t i = 1; i < a.size(); ++i) QVERIFY(std::abs(a[i] - a[i - 1]) < PI);
+        std::vector<double> t, v;
+        for (int i = 0; i < 100; ++i) { t.push_back(i * 0.02); v.push_back(i % 2 ? 1.0 : 0.0); }
+        auto s = gaussianSmooth(t, v, 0.2);
+        QVERIFY(std::abs(s[50] - 0.5) < 0.05);
+        FrameClock c;
+        c.add(0, 1000);
+        c.add(1, 1001000);
+        QVERIFY(std::abs(c.toCamera(0.5) - 501000) < 1e-6);
+    }
+
     void instaRealFile()
     {
         QString sample = QString(VA_SAMPLES) + "/insta/VID_20250316_111625_00_023.insv";
@@ -209,6 +284,11 @@ private slots:
         QCOMPARE(f.imu.size(), size_t(9040));
         QCOMPARE(f.exposure.size(), size_t(271));
         QVERIFY(f.rig(3840));
+        // Bei Videozeit 3 s lag die Kamera flach, Objektiv 0 (Spur 1) zeigte zum Himmel
+        AttitudeTrack t = AttitudeTrack::fromInsta(f.imu);
+        double cam3 = double(*f.meta.firstFrameTimestampUs) + 3e6;
+        dvec3 z0 = t.matAt(cam3) * dvec3(0, 0, 1);
+        QVERIFY2(z0.y < -0.9, qPrintable(QString::number(z0.y)));
     }
 };
 

@@ -5,10 +5,12 @@
  mdp:/home/claude/videoapp/build/tests/test_core_autogen/moc_predefs.h
  mdp:/home/claude/videoapp/src/core/dji.h
  mdp:/home/claude/videoapp/src/core/geom.h
+ mdp:/home/claude/videoapp/src/core/imu.h
  mdp:/home/claude/videoapp/src/core/insta.h
  mdp:/home/claude/videoapp/src/core/lens.h
  mdp:/home/claude/videoapp/src/core/pb.h
  mdp:/home/claude/videoapp/src/core/rig.h
+ mdp:/home/claude/videoapp/src/core/stabilize.h
  mdp:/home/claude/videoapp/tests/test_core.cpp
  mdp:/usr/include/alloca.h
  mdp:/usr/include/asm-generic/errno-base.h

@@ -8,7 +8,27 @@
 	"CMAKE_SOURCE_DIR" : "/home/claude/videoapp",
 	"DEP_FILE" : "/home/claude/videoapp/build/src/media/vamedia_autogen/deps",
 	"DEP_FILE_RULE_NAME" : "vamedia_autogen/timestamp",
-	"HEADERS" : [],
+	"HEADERS" : 
+	[
+		[
+			"/home/claude/videoapp/src/media/decoder.h",
+			"Mu",
+			"EWIEGA46WW/moc_decoder.cpp",
+			null
+		],
+		[
+			"/home/claude/videoapp/src/media/encoder.h",
+			"Mu",
+			"EWIEGA46WW/moc_encoder.cpp",
+			null
+		],
+		[
+			"/home/claude/videoapp/src/media/probe.h",
+			"Mu",
+			"EWIEGA46WW/moc_probe.cpp",
+			null
+		]
+	],
 	"HEADER_EXTENSIONS" : [ "h", "hh", "h++", "hm", "hpp", "hxx", "in", "txx" ],
 	"INCLUDE_DIR" : "/home/claude/videoapp/build/src/media/vamedia_autogen/include",
 	"MOC_COMPILATION_FILE" : "/home/claude/videoapp/build/src/media/vamedia_autogen/mocs_compilation.cpp",
@@ -67,7 +87,9 @@
 	"SETTINGS_FILE" : "/home/claude/videoapp/build/src/media/CMakeFiles/vamedia_autogen.dir/AutogenUsed.txt",
 	"SOURCES" : 
 	[
-		[ "/home/claude/videoapp/src/media/media.cpp", "Mu", null ]
+		[ "/home/claude/videoapp/src/media/decoder.cpp", "Mu", null ],
+		[ "/home/claude/videoapp/src/media/encoder.cpp", "Mu", null ],
+		[ "/home/claude/videoapp/src/media/probe.cpp", "Mu", null ]
 	],
 	"VERBOSITY" : 0
 }

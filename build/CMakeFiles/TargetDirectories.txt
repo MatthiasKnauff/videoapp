@@ -32,8 +32,11 @@
 /home/claude/videoapp/build/src/cli/CMakeFiles/videoapp-cli_autogen_timestamp_deps.dir
 /home/claude/videoapp/build/src/cli/CMakeFiles/videoapp-cli_autogen.dir
 /home/claude/videoapp/build/tests/CMakeFiles/test_core.dir
+/home/claude/videoapp/build/tests/CMakeFiles/test_media.dir
 /home/claude/videoapp/build/tests/CMakeFiles/test.dir
 /home/claude/videoapp/build/tests/CMakeFiles/edit_cache.dir
 /home/claude/videoapp/build/tests/CMakeFiles/rebuild_cache.dir
 /home/claude/videoapp/build/tests/CMakeFiles/test_core_autogen_timestamp_deps.dir
 /home/claude/videoapp/build/tests/CMakeFiles/test_core_autogen.dir
+/home/claude/videoapp/build/tests/CMakeFiles/test_media_autogen_timestamp_deps.dir
+/home/claude/videoapp/build/tests/CMakeFiles/test_media_autogen.dir
