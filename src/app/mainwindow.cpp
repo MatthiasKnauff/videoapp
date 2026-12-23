@@ -99,7 +99,10 @@ MainWindow::MainWindow(QWidget* parent)
         refreshMediaList();
         viewer_->setProject(&project_, cacheDir_);
         render();
+        startStitchedThumbnails(id);
     });
+    thumbTimer_.setInterval(15);
+    connect(&thumbTimer_, &QTimer::timeout, this, &MainWindow::stitchNextThumbnail);
     connect(importer_, &Importer::thumbnailsReady, this, [this](const Thumbnails& th) {
         timeline_->setThumbnails(th);
         if (!th.images.isEmpty())
@@ -871,6 +874,7 @@ void MainWindow::openProject(const QString& path)
         if (QFileInfo::exists(proxy)) {
             m.proxyPath = proxy;
             importer_->enqueueThumbnails(m);
+            startStitchedThumbnails(m.id);
         } else if (QFileInfo::exists(m.path)) {
             m.proxyPath.clear();
             importProgress_[m.id] = 0;
@@ -980,6 +984,7 @@ void MainWindow::selfTest(const QString& outPrefix)
 {
     // läuft, sobald der Import durch ist
     connect(importer_, &Importer::queueEmpty, this, [this, outPrefix] {
+      QTimer::singleShot(6000, this, [this, outPrefix] {
         if (mediaId_.isEmpty()) {
             qWarning("Selbsttest: kein Medium");
             qApp->exit(2);
@@ -998,7 +1003,52 @@ void MainWindow::selfTest(const QString& outPrefix)
         QString err;
         project_.save(outPrefix + ".vaprojekt", &err);
         qApp->exit(viewer_->lastError().isEmpty() ? 0 : 3);
+      });
     });
+}
+
+void MainWindow::startStitchedThumbnails(const QString& mediaId)
+{
+    const MediaItem* m = project_.mediaById(mediaId);
+    if (!m || m->kind != MediaKind::DualFisheye) return;
+    ThumbJob j;
+    j.mediaId = mediaId;
+    j.count = std::clamp(int(m->duration / 2.0), 8, 120);
+    j.interval = m->duration / j.count;
+    thumbJobs_.push_back(j);
+    if (!thumbTimer_.isActive()) thumbTimer_.start();
+}
+
+void MainWindow::stitchNextThumbnail()
+{
+    if (thumbJobs_.empty()) {
+        thumbTimer_.stop();
+        return;
+    }
+    if (playing_ || !viewer_->ready()) return; // Wiedergabe nicht ausbremsen; GL muss bereit sein
+    ThumbJob& j = thumbJobs_.front();
+    if (!project_.mediaById(j.mediaId)) {
+        thumbJobs_.pop_front();
+        return;
+    }
+    double t = (j.next + 0.5) * j.interval;
+    QImage img = viewer_->renderThumbnail(j.mediaId, t, 192, 108);
+    if (img.isNull()) {
+        thumbJobs_.pop_front();
+        return;
+    }
+    j.images.push_back(img);
+    ++j.next;
+    if (j.next >= j.count) {
+        Thumbnails th;
+        th.mediaId = j.mediaId;
+        th.interval = j.interval;
+        th.images = j.images;
+        timeline_->setThumbnails(th);
+        for (int i = 0; i < mediaList_->count(); ++i)
+            if (mediaList_->item(i)->data(Qt::UserRole).toString() == th.mediaId) mediaList_->item(i)->setIcon(QIcon(QPixmap::fromImage(th.images[th.images.size() / 2])));
+        thumbJobs_.pop_front();
+    }
 }
 
 void MainWindow::importFiles(const QStringList& paths)

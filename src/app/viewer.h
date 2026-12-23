@@ -26,9 +26,12 @@ public:
     /// Nach Änderungen am Projekt (Clips, Blick, Einstellungen) neu zeichnen.
     void refresh() { update(); }
     Mode mode() const { return mode_; }
+    bool ready() const { return ready_; }
     QString lastError() const { return error_; }
     /// Rechteck des Bildes im Widget (Letterbox)
     QRect imageRect() const;
+    /// Kleines gestitchtes Vorschaubild (eigener Compositor, stört die Wiedergabe nicht); leer bei Fehler.
+    QImage renderThumbnail(const QString& mediaId, double srcTime, int w, int h);
 
 signals:
     /// Benutzer hat im Bild gezogen: Änderung von Schwenk/Neigung in Grad
@@ -47,7 +50,7 @@ protected:
 
 private:
     void updateOutputSize();
-    std::unique_ptr<engine::Compositor> comp_;
+    std::unique_ptr<engine::Compositor> comp_, thumbComp_;
     Project* project_ = nullptr;
     QString cacheDir_;
     double aspect_ = 9.0 / 16.0;

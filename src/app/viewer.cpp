@@ -1,4 +1,5 @@
 #include "viewer.h"
+#include <QImage>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QWheelEvent>
@@ -19,7 +20,37 @@ Viewer::~Viewer()
 {
     makeCurrent();
     comp_.reset();
+    thumbComp_.reset();
     doneCurrent();
+}
+
+QImage Viewer::renderThumbnail(const QString& mediaId, double srcTime, int w, int h)
+{
+    if (!ready_ || !project_) return QImage();
+    makeCurrent();
+    if (!thumbComp_) {
+        thumbComp_ = std::make_unique<engine::Compositor>();
+        std::string err;
+        if (!thumbComp_->init(&err)) {
+            thumbComp_.reset();
+            doneCurrent();
+            return QImage();
+        }
+        thumbComp_->setProject(project_, cacheDir_, true, SettingsDialog::proxyLensSize(), false);
+        thumbComp_->setOutput(w, h, color::Output::SDR);
+    }
+    if (thumbComp_->outputWidth() != w || thumbComp_->outputHeight() != h) thumbComp_->setOutput(w, h, color::Output::SDR);
+    ViewState v;
+    v.kind = ViewKind::Auto;
+    v.fov = 120;
+    std::string err;
+    QImage img;
+    if (thumbComp_->renderMedia(mediaId, srcTime, v, project_->stabDefault != StabMode::Off, &err)) {
+        std::vector<uint8_t> rgb;
+        if (thumbComp_->readPixels8(rgb)) img = QImage(rgb.data(), w, h, w * 3, QImage::Format_RGB888).copy();
+    }
+    doneCurrent();
+    return img;
 }
 
 void Viewer::setProject(Project* p, const QString& cacheDir)
@@ -29,6 +60,7 @@ void Viewer::setProject(Project* p, const QString& cacheDir)
     if (comp_ && ready_) {
         makeCurrent();
         comp_->setProject(p, cacheDir, true, SettingsDialog::proxyLensSize(), SettingsDialog::hwaccel());
+        if (thumbComp_) thumbComp_->setProject(p, cacheDir, true, SettingsDialog::proxyLensSize(), false);
         doneCurrent();
     }
     update();

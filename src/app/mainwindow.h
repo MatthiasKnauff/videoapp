@@ -69,6 +69,8 @@ private:
     void removeMedia(const QString& id);
     void chooseMusic();
     void analyzeMusic();
+    void startStitchedThumbnails(const QString& mediaId);
+    void stitchNextThumbnail();
     void showExport();
     Clip* currentClip();
     int currentClipIndex() const;
@@ -110,6 +112,14 @@ private:
     QByteArray filmMixKey_;
     QCheckBox* sound_ = nullptr;
     QCheckBox* beatSnap_ = nullptr;
+    struct ThumbJob {
+        QString mediaId;
+        int next = 0, count = 0;
+        double interval = 1;
+        QVector<QImage> images;
+    };
+    std::deque<ThumbJob> thumbJobs_;
+    QTimer thumbTimer_;
 };
 
 } // namespace va::app
