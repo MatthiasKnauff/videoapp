@@ -6,6 +6,7 @@ qt_add_executable(videoapp WIN32
     clippanel.cpp clippanel.h
     exportdialog.cpp exportdialog.h
     importer.cpp importer.h
-    audioplayer.cpp audioplayer.h)
+    audioplayer.cpp audioplayer.h
+    musicdialog.cpp musicdialog.h)
 target_include_directories(videoapp PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(videoapp PRIVATE vacore vamedia varender vaengine Qt6::Widgets Qt6::OpenGLWidgets Qt6::Network Qt6::Multimedia Qt6::Concurrent)

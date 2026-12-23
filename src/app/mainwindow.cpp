@@ -38,6 +38,7 @@
 #include "engine/exporter.h"
 #include "engine/source.h"
 #include "exportdialog.h"
+#include "musicdialog.h"
 #include "timeline.h"
 #include "viewer.h"
 
@@ -913,13 +914,14 @@ bool MainWindow::maybeSave()
 
 void MainWindow::chooseMusic()
 {
-    QSettings st;
-    QString f = QFileDialog::getOpenFileName(this, "Musik wählen (eigener Ordner)", st.value("music/dir").toString(), "Musik (*.mp3 *.m4a *.wav *.flac *.ogg *.aac);;Alle Dateien (*)");
-    if (f.isEmpty()) return;
-    st.setValue("music/dir", QFileInfo(f).absolutePath());
-    MusicTrack m;
-    m.path = f;
-    m.title = QFileInfo(f).completeBaseName();
+    play(false);
+    MusicDialog dlg(cacheDir_, this);
+    if (dlg.exec() != QDialog::Accepted || dlg.result().path.isEmpty()) return;
+    MusicTrack m = dlg.result();
+    if (project_.music) {
+        m.gain = project_.music->gain;
+        m.fadeOut = project_.music->fadeOut;
+    }
     project_.music = m;
     projectChanged(true);
     analyzeMusic();
