@@ -1,4 +1,5 @@
 // Tests der FFmpeg-Anbindung gegen die Beispieldateien (werden übersprungen, wenn sie fehlen).
+#include "core/geom.h"
 #include <QtTest>
 #include <QFile>
 #include "media/probe.h"
@@ -116,7 +117,7 @@ private slots:
                 }
             QVERIFY2(e.pushVideoRgb16(rgb.data(), 320 * 6, false), e.error().c_str());
             std::vector<float> audio(size_t(48000 / 25) * 2);
-            for (size_t n = 0; n < audio.size() / 2; ++n) audio[2 * n] = audio[2 * n + 1] = 0.3f * std::sin(2 * M_PI * 440 * (i * 1920 + n) / 48000.0);
+            for (size_t n = 0; n < audio.size() / 2; ++n) audio[2 * n] = audio[2 * n + 1] = 0.3f * std::sin(2 * va::PI * 440 * (i * 1920 + n) / 48000.0);
             QVERIFY(e.pushAudio(audio.data(), audio.size() / 2));
         }
         QVERIFY2(e.finish(), e.error().c_str());

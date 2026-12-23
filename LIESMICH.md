@@ -1,64 +1,46 @@
 # Video-App – Klick-Schnitt für 360°- und flache Videos
 
-Version 0.3.0 · Windows 64 Bit · Electron + FFmpeg
+Version 1.0 · Windows 64 Bit · C++ / Qt 6 / FFmpeg 8.1 · ein Ordner, keine Installation
 
 ## Starten
 
-1. `Video-App-Windows.zip` entpacken (z. B. nach `C:\Programme\Video-App` oder auf den Desktop).
-2. `Video-App.exe` starten. Eine Installation ist nicht nötig.
-   Beim ersten Start kann Windows SmartScreen warnen („Unbekannter Herausgeber“), weil das Programm nicht signiert ist → „Weitere Informationen“ → „Trotzdem ausführen“.
+ZIP entpacken, `Video-App.exe` starten. Alle benötigten Bibliotheken (Qt, FFmpeg, dovi_tool) liegen im Ordner.
 
-## Bedienung
+Windows Smart App Control kann unsignierte Programme blockieren. Dann hilft nur: Smart App Control
+in den Windows-Sicherheitseinstellungen ausschalten (ein Ausnahme-Eintrag je Programm ist dort nicht möglich).
 
-- **Dateien hineinziehen** (oder auf das Feld klicken). Erkannt werden 360° (Seitenverhältnis 2:1 bzw. 360°-Metadaten) und flache Videos, Quelle Insta360/DJI, HDR (HLG/HDR10) und Dolby Vision.
-  Falls die 360°-Erkennung danebenliegt: auf das Schildchen „360°“ bzw. „flach“ an der Datei klicken.
-- Beim Import wird im Hintergrund eine kleine **Arbeitskopie** erstellt (Ordner `%APPDATA%\Video-App\proxys`). Exportiert wird immer aus dem Original.
-- **Klick-Schnitt:** Clip-Länge wählen (2/3/5/10 s oder eigener Wert), dann in den Filmstreifen klicken. Um jede Klickstelle entsteht ein Clip, mittig.
-  - Klick in einen vorhandenen Clip wählt ihn aus.
-  - Überlappende Clips werden **zusammengefügt**.
-  - Die **Ränder** (weiße Griffe) lassen sich ziehen.
-  - Taste **C** setzt einen Clip an der Abspielposition, auch während das Video läuft.
-  - Die Leiste über dem Filmstreifen (Zeitskala) setzt nur die Abspielposition, ohne Clip.
-  - Zoom-Regler bzw. Strg+Mausrad für lange Aufnahmen.
-- **Blickrichtung (360°):** im Vorschaubild ziehen, Mausrad = Sichtfeld, oder die Regler. Sie gilt **pro Clip** für den ausgewählten Clip. Ohne ausgewählten Clip (Esc) ist es die „freie Ansicht“, die neue Clips übernehmen.
-- **Alle Clips abspielen** zeigt das Ergebnis vorab am Stück.
-- **Export:** alle Clips nacheinander in **ein flaches Video**. Reihenfolge: Dateien wie in der Medienliste, darin nach Zeit.
-  - H.265 10 Bit HDR (nur wenn alle Clips dieselbe HDR-Art haben), H.265 SDR oder H.264 SDR.
-  - Mit Nvidia-Karte wird über NVENC kodiert, sonst über den Prozessor.
-- **Projekt speichern/öffnen** (`.vaprojekt`), Rückgängig/Wiederholen, Tastenkürzel unter „Tasten“.
+## Was die App kann
 
-## Neu in 0.3.0 – Präzisions-Stitching
+- **Dateien**: Insta360 (.insv, z. B. X4), DJI 360° (.osv, z. B. Avata 360), flache Videos (.mp4/.mov, auch iPhone).
+  Dateien links hineinziehen oder „Videos importieren …“. Beim Import entsteht eine kleine Vorschau-Datei.
+- **Klick-Schnitt**: Datei wählen, in die Zeitleiste klicken – ein Clip mit der oben eingestellten Länge
+  (2 s / 3 s / 5 s oder frei) entsteht um die Klickstelle. Clipgrenzen lassen sich an den Griffen ziehen,
+  überlappende Clips derselben Datei werden zusammengeführt. Taste **C** setzt einen Clip am Abspielkopf.
+- **Blick**: Ziehen im Bild = Blickrichtung, Mausrad = Sichtfeld. Blickart: flach, Weitwinkel (Fischauge),
+  Kleiner Planet, Rundumbild. Keyframes für Blickführung innerhalb eines Clips (weich/linear/halten).
+- **Stitching** direkt aus den Herstellerkalibrierungen (Insta360-Offsets, DJI-Dewarp), mit
+  Zwei-Band-Überblendung, Belichtungsangleich an der Naht, Nahtverlauf gegen Parallaxe und
+  Parallaxe-Ausgleich; Selfie-Stick wird ausgeblendet.
+- **Stabilisierung** aus den Lagedaten der Kamera (DJI-Quaternionen, Insta360-Gyro/Beschleunigung):
+  Horizont gerade und Richtung folgt (Standard), Richtung fest, nur Horizont, aus.
+- **Film-Ansicht**: alle Clips nacheinander mit Übergängen (Überblenden, Schwarz, Weiß, Wischen, Zoom, Kreis,
+  Schwenk); Übergang je Clip wählbar. **Clip-Ansicht**: eine Datei mit ihren Clips.
+- **Tempo** je Clip (0,25× … 8×, rückwärts), Spiegeln, Farbe (Belichtung, Helligkeit, Kontrast, Sättigung).
+- **Export**: Hochformat 9:16 (Standard), 4:5, 1:1, 16:9, 2,35:1 · 4K/2,7K/Full HD/HD ·
+  HDR HLG oder PQ (HEVC 10 Bit), Dolby Vision 8.1 (über dovi_tool), SDR HEVC oder H.264.
+  Mit Nvidia-Karte wird NVENC genutzt, sonst x265/x264.
+- **Projekt** speichern/öffnen (.vaprojekt), Rückgängig/Wiederholen.
 
-- **Herstellerkalibrierung aus der Datei:** DJI (.osv) liefert je Objektiv Brennweite, Mittelpunkt und Verzeichnung (Kannala-Brandt), Insta360 (.insv) Mittelpunkt und Bildkreis. Die Verzeichnung wird jenseits von 80° gleichmäßig fortgesetzt (DJIs Kurve kippt sonst an der Naht um).
-- **Automatischer Abgleich je Aufnahme:** Lage des zweiten Objektivs, Brennweite und Helligkeit werden so eingestellt, dass die Kanten im Überlappungsbereich übereinstimmen (robust: verdeckte Stellen wie Drohnenrumpf, Gehäuse, Himmel zählen nicht). Der ⚙-Dialog zeigt die Übereinstimmung in Prozent.
-- **Objektivzuordnung gemessen** statt geschätzt (Avata 360, Insta360 X4); bei unbekannten Kameras sucht die App sie beim ersten Import selbst.
-- **Zweistufig ohne Treppenstufen:** erst Entzerrung 1:1 (remap), dann v360 mit Lanczos-Interpolation – Vorschau, Standbild und Export rechnen identisch. Die Vorschau entsteht jetzt immer aus dem Original (gleiche Farben wie der Export).
-- ⚙-Dialog: Kamera flach/aufrecht, Horizont (Neigung/Kippen), „Naht neu abgleichen“, „Objektivzuordnung neu suchen“.
+## Tasten
 
-## Neu in 0.2.0
+Leertaste Abspielen/Pause · ←/→ ein Bild (mit Umschalt: 1 s) · Pos1/Ende · C Clip setzen ·
+Entf Clip löschen · Tab Clip-/Film-Ansicht · Strg+Z/Y · Strg+S/O/N · Strg+E Export · Strg+Mausrad Zoom Zeitleiste
 
-- **360°-Rohdateien direkt:** DJI `.osv` (Avata 360, Osmo 360) und Insta360 `.insv` (X4/X5 mit zwei Spuren, ältere Modelle mit `_00_`/`_10_`-Dateipaar) werden selbst zusammengesetzt (Stitching mit weicher Überblendung an der Naht). Als Vorschau dient die `.LRF`/`.lrv`-Datei, wenn sie daneben liegt.
-- **Stitching einstellen** (⚙ an der Datei): Objektivachse, Sichtfeld, Überblendung, Drehung/Spiegeln je Objektiv, Feinkorrektur, „Vorne“. Mit Live-Standbild. Einstellungen lassen sich als Standard je Kamera speichern.
-- **Farbe/HDR:** Farbprofil je Datei (automatisch, SDR, HLG, HDR10, D-Log M, Log mit eigener LUT). Bei DJI wird das Profil aus der `.SRT`-Datei erkannt. Export als HDR (HLG, wie iPhone), HDR10 oder SDR – alle Clips werden auf das gemeinsame Ziel umgerechnet (D-Log M mit der DJI-Kurve aus OpenOSV).
-- **iPhone-Videos** (HEVC/HLG, Hochformat, Dolby Vision 8.4) werden verarbeitet.
-- **Horizont** (Rollen) je Clip.
-- **Zeitleiste:** „Datei“, „Alle“ (alle Aufnahmen hintereinander) oder „Schnitt“ (nur die Clips).
-- FFmpeg 8.1 (stabile Version) statt Entwicklerversion; Statuszeile zeigt bei Problemen die genaue Fehlermeldung.
+## Kommandozeile
 
-## Noch nicht enthalten
+`videoapp-cli.exe info <datei>` · `still <datei> --zeit 3 --aus bild.png [--rundum] [--stab horizont-folgt]` ·
+`schnell <datei> --klicks 5,12,20 --laenge 3 --aus film.mp4 --format hlg --seite 9:16`
 
-- Stabilisierung über die Kreiseldaten (FlowState-Ersatz); Horizontausgleich aus den DJI-Lagedaten.
-- Dolby-Vision-Export (geplant über dovi_tool).
-- Kameraschwenks innerhalb eines Clips (Keyframes), Reihenfolge der Clips per Ziehen ändern.
+## Zwischendateien
 
-## Technik
-
-- `src/main` – Hauptprozess: FFmpeg/FFprobe, Arbeitskopien, Export (`ffmpeg.js`).
-- `src/renderer` – Oberfläche, 360°-Vorschau per WebGL (`viewer360.js`).
-- `src/shared/clips.js` – Clip-Logik (Klick, Zusammenfügen, Ränder), getestet mit `npm test`.
-- Export: FFmpeg-Filter `v360` (gleiche Winkel wie die Vorschau), `concat`, Encoder `hevc_nvenc`/`h264_nvenc` bzw. `libx265`/`libx264`.
-
-Entwickeln: `npm install`, dann `npm start` (FFmpeg im PATH oder unter `vendor/ffmpeg`).
-Windows-Paket bauen: `node tools/pack-win.js <Ordner mit ffmpeg.exe/ffprobe.exe/DLLs>`.
-
-FFmpeg-Build: BtbN FFmpeg-Builds n8.1 (win64, GPL, shared). D-Log-M-Kurven und Farbmatrizen: OpenOSV (Apache-2.0, © 2026 The OpenOSV Contributors), Lizenz unter `resources\ffmpeg\FFmpeg-LIZENZ.txt`.
+Vorschau-Dateien liegen unter `%LOCALAPPDATA%\Knauff\VideoApp\vorschau` und können jederzeit gelöscht werden.

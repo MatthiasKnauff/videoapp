@@ -16,38 +16,61 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Qt 6 installieren
+        uses: jurplel/install-qt-action@v4
         with:
-          node-version: 22
-          cache: npm
+          version: '6.8.*'
+          arch: win64_msvc2022_64
+          modules: 'qtmultimedia'
+          cache: true
 
-      - name: Abhängigkeiten installieren
-        run: npm ci
-
-      - name: FFmpeg 8.1 (stabil, mit NVENC) holen
+      - name: FFmpeg 8.1 (BtbN, shared, mit NVENC) holen
         shell: pwsh
         run: |
           $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-shared-8.1.zip"
           Invoke-WebRequest $url -OutFile ffmpeg.zip
           Expand-Archive ffmpeg.zip -DestinationPath vendor-ffmpeg
-          $bin = (Get-ChildItem vendor-ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
-          "FFBIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append
-          & "$bin\ffmpeg.exe" -hide_banner -version | Select-Object -First 1
+          $dir = (Get-ChildItem vendor-ffmpeg -Directory | Select-Object -First 1).FullName
+          "FFMPEG_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Get-ChildItem "$dir\lib\*.lib" | Select-Object -First 8 | ForEach-Object { $_.Name }
 
-      - name: Tests (mit diesem FFmpeg)
-        run: npm test
-        env:
-          VIDEOAPP_FFMPEG: ${{ env.FFBIN }}\ffmpeg.exe
-          VIDEOAPP_FFPROBE: ${{ env.FFBIN }}\ffprobe.exe
-
-      - name: Programm packen
-        run: node tools/pack-win.js "${{ env.FFBIN }}"
-
-      - name: ZIP erstellen
+      - name: dovi_tool (Dolby Vision 8.1) holen
         shell: pwsh
         run: |
-          Copy-Item LIESMICH.md dist/Video-App-win32-x64/
-          Compress-Archive -Path dist/Video-App-win32-x64 -DestinationPath Video-App-Windows.zip
+          $url = "https://github.com/quietvoid/dovi_tool/releases/download/2.3.4/dovi_tool-2.3.4-x86_64-pc-windows-msvc.zip"
+          Invoke-WebRequest $url -OutFile dovi.zip
+          Expand-Archive dovi.zip -DestinationPath vendor-dovi
+          $exe = (Get-ChildItem vendor-dovi -Recurse -Filter dovi_tool.exe | Select-Object -First 1).FullName
+          "DOVI_TOOL=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Konfigurieren
+        shell: pwsh
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release "-DFFMPEG_DIR=$env:FFMPEG_DIR"
+
+      - name: Bauen
+        shell: pwsh
+        run: cmake --build build --config Release --parallel
+
+      - name: Tests (Kern und Medien, ohne Beispiel-Dateien)
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:FFMPEG_DIR\bin;" + $env:PATH
+          & build\tests\Release\test_core.exe
+          & build\tests\Release\test_media.exe
+
+      - name: Packen (windeployqt, FFmpeg-DLLs, dovi_tool)
+        shell: pwsh
+        run: |
+          $out = "dist\Video-App"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item build\src\app\Release\videoapp.exe "$out\Video-App.exe"
+          Copy-Item build\src\cli\Release\videoapp-cli.exe "$out\videoapp-cli.exe"
+          windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw "$out\Video-App.exe"
+          windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw "$out\videoapp-cli.exe"
+          Copy-Item "$env:FFMPEG_DIR\bin\*.dll" $out
+          Copy-Item "$env:DOVI_TOOL" $out
+          Copy-Item LIESMICH.md $out
+          Compress-Archive -Path $out -DestinationPath Video-App-Windows.zip
 
       - name: Als Build-Ergebnis hochladen
         uses: actions/upload-artifact@v4
