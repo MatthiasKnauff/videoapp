@@ -179,6 +179,8 @@ static int cmdSchnell(const QStringList& args, QCommandLineParser& p)
             c->keyframes[0].yaw = p.value("yaw").toDouble();
             c->keyframes[0].pitch = p.value("pitch").toDouble();
             c->keyframes[0].fov = p.value("fov").toDouble() > 0 ? p.value("fov").toDouble() : 90;
+            c->color.denoise = p.value("entrauschen").toDouble();
+            c->color.sharpness = p.value("schaerfe").toDouble();
             if (p.isSet("ohne-ton")) c->gain = 0;
         }
     }
@@ -201,6 +203,8 @@ int main(int argc, char** argv)
     p.addOption({ "zeit", "Zeitpunkt (s)", "s", "0" });
     p.addOption({ "naht", "Naht-Diagnose: voll (Standard) | einfach | aus", "art", "voll" });
     p.addOption({ "art", "Blickart: normal | dewarp | zylinder | fisheye | planet | rundum | auto", "art", "" });
+    p.addOption({ "entrauschen", "Entrauschen 0…1 (schnell)", "x", "0" });
+    p.addOption({ "schaerfe", "Schärfe 0…1 (schnell)", "x", "0" });
     p.addOption({ "aus", "Ausgabedatei", "datei" });
     p.addOption({ "rundum", "Rundumbild statt flacher Ansicht" });
     p.addOption({ "yaw", "Blick nach rechts/links (Grad)", "g", "0" });

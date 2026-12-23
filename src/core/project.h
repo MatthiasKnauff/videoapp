@@ -73,6 +73,7 @@ ViewKind viewKindFromName(const QString& s);
 struct ColorAdjust {
     double brightness = 0, contrast = 1, saturation = 1, sharpness = 0;
     double exposure = 0;            // Blenden (EV)
+    double denoise = 0;             // Entrauschen 0 … 1 (räumlich + zeitlich über Nachbarbilder)
 };
 
 struct Transition {

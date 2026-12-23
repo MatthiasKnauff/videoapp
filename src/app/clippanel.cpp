@@ -181,6 +181,9 @@ void ClipPanel::build()
     fc->addRow("Sättigung", sat_);
     sharp_ = slider(0, 100, 0);
     fc->addRow("Schärfe", sharp_);
+    denoise_ = slider(0, 100, 0);
+    denoise_->setToolTip("Entrauschen (räumlich und über Nachbarbilder) – für Nachtaufnahmen");
+    fc->addRow("Entrauschen", denoise_);
     lay->addWidget(gCol);
 
     del_ = new QPushButton("Clip löschen");
@@ -286,6 +289,7 @@ void ClipPanel::build()
             clip_->color.contrast = contrast_->value() / 100.0;
             clip_->color.saturation = sat_->value() / 100.0;
             clip_->color.sharpness = sharp_->value() / 100.0;
+            clip_->color.denoise = denoise_->value() / 100.0;
             clip_->gain = gain_->value() / 100.0;
             emit changed(false);
         });
@@ -296,6 +300,7 @@ void ClipPanel::build()
     colorSlider(contrast_);
     colorSlider(sat_);
     colorSlider(sharp_);
+    colorSlider(denoise_);
     colorSlider(gain_);
     connect(del_, &QPushButton::clicked, this, &ClipPanel::deleteRequested);
 }
@@ -372,6 +377,7 @@ void ClipPanel::syncFromClip()
     contrast_->setValue(int(std::lround(clip_->color.contrast * 100)));
     sat_->setValue(int(std::lround(clip_->color.saturation * 100)));
     sharp_->setValue(int(std::lround(clip_->color.sharpness * 100)));
+    denoise_->setValue(int(std::lround(clip_->color.denoise * 100)));
     gain_->setValue(int(std::lround(clip_->gain * 100)));
     syncing_ = false;
     setClipTime(clipTime_);

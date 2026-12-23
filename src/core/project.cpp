@@ -300,7 +300,7 @@ QJsonObject Clip::toJson() const
         o["speedRamp"] = ramp;
     }
     o["mirror"] = mirror;
-    o["color"] = QJsonObject { { "brightness", color.brightness }, { "contrast", color.contrast }, { "saturation", color.saturation }, { "sharpness", color.sharpness }, { "exposure", color.exposure } };
+    o["color"] = QJsonObject { { "brightness", color.brightness }, { "contrast", color.contrast }, { "saturation", color.saturation }, { "sharpness", color.sharpness }, { "exposure", color.exposure }, { "denoise", color.denoise } };
     o["stab"] = stabModeName(stab);
     o["stabDefault"] = stabDefault;
     o["transition"] = QJsonObject { { "type", transition.type }, { "duration", transition.duration } };
@@ -338,6 +338,7 @@ Clip Clip::fromJson(const QJsonObject& o)
     c.color.saturation = col["saturation"].toDouble(1);
     c.color.sharpness = col["sharpness"].toDouble(0);
     c.color.exposure = col["exposure"].toDouble(0);
+    c.color.denoise = col["denoise"].toDouble(0);
     c.stab = stabModeFromName(o["stab"].toString());
     c.stabDefault = o["stabDefault"].toBool(true);
     const QJsonObject t = o["transition"].toObject();

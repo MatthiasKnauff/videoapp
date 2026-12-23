@@ -129,6 +129,40 @@ void main() {
 }
 )GLSL";
 
+static const char* POST_FRAG = R"GLSL(#version 330 core
+in vec2 vUv;
+out vec4 fragColor;
+uniform sampler2D uCur, uPrev;
+uniform float uStrength;   // 0 … 1
+uniform int uHasPrev;
+uniform vec2 uPx;
+float luma(vec3 c) { return dot(c, vec3(0.2627, 0.6780, 0.0593)); }
+void main() {
+  vec3 c = texture(uCur, vUv).rgb;
+  float sigma = mix(0.006, 0.05, uStrength);          // angenommene Rauschamplitude (codierte Werte 0..1)
+  // räumlich: bilaterales 5×5-Filter (Kanten bleiben)
+  vec3 acc = vec3(0.0); float ws = 0.0;
+  float lc = luma(c);
+  for (int j = -2; j <= 2; ++j)
+    for (int i = -2; i <= 2; ++i) {
+      vec3 s = texture(uCur, vUv + vec2(float(i), float(j)) * uPx).rgb;
+      float d = (luma(s) - lc) / sigma;              // Helligkeitsabstand entscheidet (robust gegen Farbrauschen)
+      float w = exp(-0.5 * d * d) * exp(-0.15 * float(i * i + j * j));
+      acc += s * w; ws += w;
+    }
+  vec3 sp = acc / ws;
+  vec3 o = mix(c, sp, 0.8 * uStrength);
+  // zeitlich: mit dem Vorbild mitteln, wo sich nichts bewegt
+  if (uHasPrev == 1) {
+    vec3 p = texture(uPrev, vUv).rgb;
+    float d = (luma(p) - luma(o)) / (2.0 * sigma);
+    float w = exp(-d * d);
+    o = mix(o, p, 0.6 * w * uStrength);
+  }
+  fragColor = vec4(o, 1.0);
+}
+)GLSL";
+
 Compositor::Compositor() = default;
 Compositor::~Compositor()
 {
@@ -141,6 +175,10 @@ Compositor::~Compositor()
         }
         if (outFbo_) glDeleteFramebuffers(1, &outFbo_);
         if (outTex_) glDeleteTextures(1, &outTex_);
+        if (finalFbo_) glDeleteFramebuffers(1, &finalFbo_);
+        if (finalTex_) glDeleteTextures(1, &finalTex_);
+        if (histTex_) glDeleteTextures(1, &histTex_);
+        if (postProg_) glDeleteProgram(postProg_);
     }
     stitchers_.clear();
 }
@@ -189,8 +227,71 @@ bool Compositor::init(std::string* error)
         if (error) *error = "Übergangs-Shader: " + err;
         return false;
     }
+    postProg_ = compileProg(this, BLEND_VERT, POST_FRAG, err);
+    if (!postProg_) {
+        if (error) *error = "Entrausch-Shader: " + err;
+        return false;
+    }
     glGenFramebuffers(1, &outFbo_);
     glGenTextures(1, &outTex_);
+    glGenFramebuffers(1, &finalFbo_);
+    glGenTextures(1, &finalTex_);
+    glGenTextures(1, &histTex_);
+    resultFbo_ = outFbo_;
+    resultTex_ = outTex_;
+    return true;
+}
+
+bool Compositor::denoisePass(const QString& key, double time, double fps)
+{
+    if (denoise_ <= 0.001) {
+        resultFbo_ = outFbo_;
+        resultTex_ = outTex_;
+        histValid_ = false;
+        return true;
+    }
+    // Texturen für das Endbild und das Vorbild
+    if (finalW_ != outW_ || finalH_ != outH_) {
+        for (GLuint t : { finalTex_, histTex_ }) {
+            glBindTexture(GL_TEXTURE_2D, t);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16, outW_, outH_, 0, GL_RGBA, GL_UNSIGNED_SHORT, nullptr);
+        }
+        finalW_ = outW_;
+        finalH_ = outH_;
+        histValid_ = false;
+    }
+    // Vorbild nur, wenn dieses Bild unmittelbar auf das vorige folgt (gleicher Clip/Film, ein bis zwei Bildabstände)
+    double dt = time - histTime_;
+    bool usePrev = histValid_ && histKey_ == key && dt > 0 && dt < 2.5 / std::max(1.0, fps);
+    glBindFramebuffer(GL_FRAMEBUFFER, finalFbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, finalTex_, 0);
+    glViewport(0, 0, outW_, outH_);
+    glUseProgram(postProg_);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, outTex_);
+    glUniform1i(glGetUniformLocation(postProg_, "uCur"), 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, histTex_);
+    glUniform1i(glGetUniformLocation(postProg_, "uPrev"), 1);
+    glUniform1f(glGetUniformLocation(postProg_, "uStrength"), float(std::clamp(denoise_, 0.0, 1.0)));
+    glUniform1i(glGetUniformLocation(postProg_, "uHasPrev"), usePrev ? 1 : 0);
+    glUniform2f(glGetUniformLocation(postProg_, "uPx"), 1.0f / std::max(1, outW_), 1.0f / std::max(1, outH_));
+    glBindVertexArray(vao_);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+    // Endbild wird zum Vorbild des nächsten Bildes (Texturen tauschen)
+    std::swap(finalTex_, histTex_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, histTex_, 0); // histTex_ hält jetzt das Endbild
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    resultFbo_ = finalFbo_;
+    resultTex_ = histTex_;
+    histValid_ = true;
+    histKey_ = key;
+    histTime_ = time;
     return true;
 }
 
@@ -476,26 +577,41 @@ bool Compositor::renderFilm(double filmTime, std::string* error)
         if (!renderInto(a_, a, p.clipTime, error, ya)) return false;
         if (!renderInto(b_, b, p.nextTime, error, yb)) return false;
         sharp_ = a.color.sharpness * (1 - p.transition) + b.color.sharpness * p.transition;
-        return blend(a_, b_, p.transition, p.transitionType);
+        denoise_ = a.color.denoise * (1 - p.transition) + b.color.denoise * p.transition;
+        if (!blend(a_, b_, p.transition, p.transitionType)) return false;
+        return denoisePass("film", filmTime, fpsOf(a));
     }
+    denoise_ = a.color.denoise;
     if (!renderInto(a_, a, p.clipTime, error)) return false;
-    return blend(a_, a_, 1.0, "keiner");
+    if (!blend(a_, a_, 1.0, "keiner")) return false;
+    return denoisePass("film", filmTime, fpsOf(a));
+}
+
+double Compositor::fpsOf(const Clip& c) const
+{
+    const MediaItem* m = project_ ? project_->mediaById(c.mediaId) : nullptr;
+    return m && m->fps > 0 ? m->fps : 30.0;
 }
 
 bool Compositor::renderClip(size_t clipIndex, double clipTime, std::string* error)
 {
     if (!project_ || clipIndex >= project_->clips.size()) return false;
-    sharp_ = project_->clips[clipIndex].color.sharpness;
-    if (!renderInto(a_, project_->clips[clipIndex], clipTime, error)) return false;
-    return blend(a_, a_, 1.0, "keiner");
+    const Clip& c = project_->clips[clipIndex];
+    sharp_ = c.color.sharpness;
+    denoise_ = c.color.denoise;
+    if (!renderInto(a_, c, clipTime, error)) return false;
+    if (!blend(a_, a_, 1.0, "keiner")) return false;
+    return denoisePass("clip:" + c.id, clipTime, fpsOf(c));
 }
 
 bool Compositor::renderClipView(size_t clipIndex, double clipTime, const ViewState& view, std::string* error)
 {
     if (!project_ || clipIndex >= project_->clips.size()) return false;
     sharp_ = 0;
+    denoise_ = 0;
     if (!renderInto(a_, project_->clips[clipIndex], clipTime, error, 0, &view)) return false;
-    return blend(a_, a_, 1.0, "keiner");
+    if (!blend(a_, a_, 1.0, "keiner")) return false;
+    return denoisePass("view", clipTime, 30);
 }
 
 bool Compositor::renderMedia(const QString& mediaId, double srcTime, const ViewState& view, bool stab, std::string* error)
@@ -511,13 +627,15 @@ bool Compositor::renderMedia(const QString& mediaId, double srcTime, const ViewS
     // Stabilisierung über die ganze Datei (einmal vorbereitet, dann je Zeit interpoliert)
     const Stabilizer* st = stab && stabilize_ ? stabFor("media:" + mediaId, src, mode, smooth, 0.0, src->item.duration) : nullptr;
     sharp_ = 0;
+    denoise_ = 0;
     if (!renderSourceInto(a_, src, srcTime, view, st, ca, false, error)) return false;
-    return blend(a_, a_, 1.0, "keiner");
+    if (!blend(a_, a_, 1.0, "keiner")) return false;
+    return denoisePass("media:" + mediaId, srcTime, src->item.fps);
 }
 
 bool Compositor::readPixels16(std::vector<uint16_t>& out)
 {
-    glBindFramebuffer(GL_FRAMEBUFFER, outFbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, resultFbo_);
     std::vector<uint16_t> tmp(size_t(outW_) * outH_ * 3);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, outW_, outH_, GL_RGB, GL_UNSIGNED_SHORT, tmp.data());
@@ -530,7 +648,7 @@ bool Compositor::readPixels16(std::vector<uint16_t>& out)
 
 bool Compositor::readPixels8(std::vector<uint8_t>& out)
 {
-    glBindFramebuffer(GL_FRAMEBUFFER, outFbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, resultFbo_);
     std::vector<uint8_t> tmp(size_t(outW_) * outH_ * 3);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, outW_, outH_, GL_RGB, GL_UNSIGNED_BYTE, tmp.data());

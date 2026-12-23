@@ -73,8 +73,8 @@ public:
 
     bool readPixels16(std::vector<uint16_t>& rgb);
     bool readPixels8(std::vector<uint8_t>& rgb);
-    GLuint outputTexture() const { return outTex_; }
-    GLuint outputFbo() const { return outFbo_; }
+    GLuint outputTexture() const { return resultTex_; }
+    GLuint outputFbo() const { return resultFbo_; }
     int outputWidth() const { return outW_; }
     int outputHeight() const { return outH_; }
     /// Quelle (geladen) zu einem Medium
@@ -112,8 +112,18 @@ private:
     Target a_, b_;
     GLuint outFbo_ = 0, outTex_ = 0;
     int outTexW_ = 0, outTexH_ = 0;
-    GLuint blendProg_ = 0, vao_ = 0;
-    double sharp_ = 0;
+    GLuint blendProg_ = 0, postProg_ = 0, vao_ = 0;
+    double sharp_ = 0, denoise_ = 0;
+    // Entrauschen: Ergebnis des Übergangs-Passes (outTex_) → finales Bild (finalTex_), Vorbild (histTex_) für die
+    // zeitliche Mittelung; resultFbo_/resultTex_ zeigen auf das jeweils gültige Endbild
+    GLuint finalFbo_ = 0, finalTex_ = 0, histTex_ = 0;
+    GLuint resultFbo_ = 0, resultTex_ = 0;
+    int finalW_ = 0, finalH_ = 0;
+    bool histValid_ = false;
+    QString histKey_;
+    double histTime_ = -1;
+    bool denoisePass(const QString& key, double time, double fps);
+    double fpsOf(const Clip& c) const;
     std::string error_;
 };
 

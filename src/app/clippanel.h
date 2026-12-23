@@ -62,7 +62,7 @@ private:
     QComboBox* stab_ = nullptr;
     QComboBox* transition_ = nullptr;
     QDoubleSpinBox* transDur_ = nullptr;
-    QSlider *bright_ = nullptr, *contrast_ = nullptr, *sat_ = nullptr, *expo_ = nullptr, *gain_ = nullptr, *sharp_ = nullptr;
+    QSlider *bright_ = nullptr, *contrast_ = nullptr, *sat_ = nullptr, *expo_ = nullptr, *gain_ = nullptr, *sharp_ = nullptr, *denoise_ = nullptr;
     QPushButton* del_ = nullptr;
     QWidget* body_ = nullptr;
 };
