@@ -39,6 +39,7 @@
 #include "engine/source.h"
 #include "exportdialog.h"
 #include "musicdialog.h"
+#include "settingsdialog.h"
 #include "timeline.h"
 #include "viewer.h"
 
@@ -422,6 +423,10 @@ void MainWindow::buildToolbar()
     auto* spacer = new QWidget;
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     tb->addWidget(spacer);
+    tb->addAction("Einstellungen …", this, [this] {
+        SettingsDialog dlg(cacheDir_, this);
+        dlg.exec();
+    });
     auto* exp = tb->addAction("Exportieren …", this, &MainWindow::showExport);
     exp->setShortcut(QKeySequence("Ctrl+E"));
 }
