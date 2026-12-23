@@ -70,6 +70,8 @@ void ClipPanel::build()
     templates_->addItem("Selfie (Blick auf den Träger)", "selfie");
     templates_->addItem("Vorne (Blick in Laufrichtung)", "vorne");
     templates_->addItem("Hyperlapse (4×, Richtung fest)", "hyperlapse");
+    templates_->addItem("Speed Ramp: schnell hin, dann abbremsen (auf Beat)", "speedramp");
+    templates_->addItem("Speed Ramp umgekehrt: langsam, dann schnell", "speedramp-up");
     fv->addRow("Vorlage", templates_);
     auto addSlider = [&](const QString& name, QSlider*& s, QLabel*& l, int lo, int hi, int val) {
         s = slider(lo, hi, val);
@@ -441,6 +443,33 @@ void ClipPanel::applyTemplate(const QString& name)
         ks = { key(0, 180, -10, 110, ViewKind::Auto) };
     } else if (name == "vorne") {
         ks = { key(0, 0, 0, 110, ViewKind::Auto) };
+    } else if (name == "speedramp" || name == "speedramp-up") {
+        // Velocity Edit: 4× bis zum Bremspunkt, dann 1× (bzw. umgekehrt). Bremspunkt: 60 % der Quelldauer,
+        // mit Musik so verschoben, dass er im Film auf einen Beat fällt.
+        double len = clip_->length();
+        bool up = name == "speedramp-up";
+        double fast = 4.0, slow = 1.0;
+        double brake = len * (up ? 0.4 : 0.6);
+        clip_->speedRamp = up ? std::vector<std::pair<double, double>> { { 0.0, slow }, { brake - 0.15 * len, slow }, { brake + 0.1 * len, fast }, { len, fast } }
+                              : std::vector<std::pair<double, double>> { { 0.0, fast }, { brake - 0.1 * len, fast }, { brake + 0.15 * len, slow }, { len, slow } };
+        if (project_ && project_->music && project_->music->bpm > 0 && !up) {
+            // Bremsmoment im Film auf den nächsten Beat legen (Clipanfang gilt als Beat-Raster-Nullpunkt)
+            double beat = 60.0 / project_->music->bpm;
+            double outBrake = clip_->outAtSrc(brake);
+            double target = std::round(outBrake / beat) * beat;
+            // Quellzeit des Bremspunkts verschieben, bis die Ausgabezeit passt (Rampe skalieren)
+            for (int it = 0; it < 12; ++it) {
+                double cur = clip_->outAtSrc(brake);
+                double diff = target - cur;
+                if (std::abs(diff) < 0.01) break;
+                brake = std::clamp(brake + diff * fast * 0.5, 0.2 * len, 0.9 * len);
+                clip_->speedRamp = { { 0.0, fast }, { brake - 0.1 * len, fast }, { brake + 0.15 * len, slow }, { len, slow } };
+            }
+        }
+        for (Keyframe& k : clip_->keyframes) k.t = std::min(k.t, clip_->outLength());
+        syncFromClip();
+        emit changed(true);
+        return;
     } else if (name == "hyperlapse") {
         clip_->speed = 4.0;
         clip_->stabDefault = false;

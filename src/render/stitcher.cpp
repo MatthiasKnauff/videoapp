@@ -5,6 +5,8 @@
 #include <QSurfaceFormat>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <sstream>
 
@@ -874,21 +876,30 @@ void Stitcher::analyzeSeam(GLint uProbeLoc)
     glUniform1i(uProbeLoc, 0);
     std::vector<float> px(size_t(kSeamN) * kSeamRows * 4);
     glReadPixels(0, 0, kSeamN, kSeamRows, GL_RGBA, GL_FLOAT, px.data());
-    // je Azimut: log2(L1/L0) über die gültigen Zeilen
+    // je Azimut: D(δ) = log2(L1/L0) über die Neigung δ (±4°) als Gerade gefittet; der Achsenabschnitt (δ = 0) ist der
+    // Belichtungsunterschied genau an der Naht. (Der Randabfall der Objektive – die Steigung – liegt bei X4 und Avata
+    // unter 2 % je 10° und wird nicht korrigiert.)
+    const double delMax = 0.1396 * 0.5; // ±4° in rad (wie im Messpass)
     std::vector<float> lg(kSeamN, 0.f);
     std::vector<int> ok(kSeamN, 0);
     for (int x = 0; x < kSeamN; ++x) {
-        double s0 = 0, s1 = 0;
+        double sx = 0, sy = 0, sxx = 0, sxy = 0;
         int n = 0;
         for (int y = 0; y < kSeamRows; ++y) {
             const float* p = &px[(size_t(y) * kSeamN + x) * 4];
             if (p[2] < 0.5f || p[0] < 1e-4f || p[1] < 1e-4f) continue;
-            s0 += p[0];
-            s1 += p[1];
+            double del = ((y + 0.5) / kSeamRows - 0.5) * 2.0 * delMax;
+            double d = std::clamp(std::log2(double(p[1]) / p[0]), -3.0, 3.0);
+            sx += del;
+            sy += d;
+            sxx += del * del;
+            sxy += del * d;
             ++n;
         }
         if (n >= 2) {
-            lg[x] = float(std::clamp(std::log2(s1 / s0), -2.0, 2.0));
+            double den = n * sxx - sx * sx;
+            double b = n >= 3 && std::abs(den) > 1e-12 ? (n * sxy - sx * sy) / den : 0.0;
+            lg[x] = float(std::clamp((sy - b * sx) / n, -2.0, 2.0));
             ok[x] = 1;
         }
     }
@@ -912,17 +923,22 @@ void Stitcher::analyzeSeam(GLint uProbeLoc)
         double acc = 0, wsum = 0;
         for (int d = -5; d <= 5; ++d) {
             double wgt = std::exp(-0.5 * d * d / 4.0);
-            acc += wgt * lg[(x + d + kSeamN) % kSeamN];
+            acc += wgt * lg[size_t((x + d + kSeamN) % kSeamN)];
             wsum += wgt;
         }
-        sm[x] = float(acc / wsum);
+        sm[size_t(x)] = float(acc / wsum);
     }
     // zeitlich glätten (kein Flackern)
     if (!seamValid_ || seamLog_.size() != size_t(kSeamN)) {
         seamLog_ = sm;
         seamValid_ = true;
     } else {
-        for (int x = 0; x < kSeamN; ++x) seamLog_[x] = 0.7f * seamLog_[x] + 0.3f * sm[x];
+        for (int x = 0; x < kSeamN; ++x) seamLog_[size_t(x)] = 0.7f * seamLog_[size_t(x)] + 0.3f * sm[size_t(x)];
+    }
+    if (std::getenv("VA_DEBUG_SEAM")) {
+        double ma = 0;
+        for (float v : sm) ma += v;
+        std::fprintf(stderr, "Naht: Belichtungsunterschied mittel %.3f EV, gültig %d/%d\n", ma / kSeamN, valid, kSeamN);
     }
     glActiveTexture(GL_TEXTURE9);
     glBindTexture(GL_TEXTURE_2D, seamTex_);
