@@ -111,6 +111,7 @@ private:
     std::map<QString, QString> stabKey_;
     Target a_, b_;
     GLuint outFbo_ = 0, outTex_ = 0;
+    int outTexW_ = 0, outTexH_ = 0;
     GLuint blendProg_ = 0, vao_ = 0;
     double sharp_ = 0;
     std::string error_;

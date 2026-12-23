@@ -415,15 +415,14 @@ static int blendType(const QString& t)
 bool Compositor::blend(const Target& a, const Target& b, double progress, const QString& type)
 {
     glBindTexture(GL_TEXTURE_2D, outTex_);
-    static int lastW = 0, lastH = 0;
-    if (lastW != outW_ || lastH != outH_) {
+    if (outTexW_ != outW_ || outTexH_ != outH_) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16, outW_, outH_, 0, GL_RGBA, GL_UNSIGNED_SHORT, nullptr);
         glBindFramebuffer(GL_FRAMEBUFFER, outFbo_);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, outTex_, 0);
-        lastW = outW_;
-        lastH = outH_;
+        outTexW_ = outW_;
+        outTexH_ = outH_;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, outFbo_);
     glViewport(0, 0, outW_, outH_);

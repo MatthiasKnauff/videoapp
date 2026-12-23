@@ -1160,7 +1160,7 @@ void MainWindow::trackSubject(const QPoint& pos)
     for (auto it = pathLonLat.begin(); it != pathLonLat.end(); ++it) {
         int k = it->first;
         if (k != pathLonLat.begin()->first && k != pathLonLat.rbegin()->first && (k % every) != 0) continue;
-        double sx = 0, sy = 0, sz = 0, slat = 0;
+        double sx = 0, sz = 0, slat = 0;
         int n = 0;
         for (int j = k - half; j <= k + half; ++j) {
             auto jt = pathLonLat.find(j);
@@ -1180,7 +1180,6 @@ void MainWindow::trackSubject(const QPoint& pos)
         kf.kind = view.kind;
         kf.easing = "linear";
         keys.push_back(kf);
-        (void)sy;
     }
     if (keys.empty()) return;
     c->keyframes = keys;
