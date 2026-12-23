@@ -109,7 +109,8 @@ media::AudioBuffer mixFilmAudio(const Project& p, int rate, double* durationOut,
         if (!media::decodeAudio(m->path.toStdString(), m->audioIndex, rate, 2, src, c.start, c.length())) continue;
         double filmStart = p.clipFilmStart(i);
         double outLen = c.outLength();
-        double rampIn = 0, rampOut = 0;
+        // Ton an Schnitten kurz ein-/ausblenden (8 ms gegen Knackser); bei Übergängen über deren Dauer
+        double rampIn = 0.008, rampOut = 0.008;
         if (i > 0 && p.clips[i - 1].transition.type != "keiner") rampIn = std::min(p.clips[i - 1].transition.duration, std::min(p.clips[i - 1].outLength(), outLen) / 2);
         if (i + 1 < p.clips.size() && c.transition.type != "keiner") rampOut = std::min(c.transition.duration, std::min(outLen, p.clips[i + 1].outLength()) / 2);
         addStretched(out.samples, frames, filmStart, src, &c, c.speed, c.gain, rate, 2, rampIn, rampOut, outLen);
