@@ -10,6 +10,7 @@
 #include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -75,6 +76,9 @@ MainWindow::MainWindow(QWidget* parent)
     restoreState(st.value("win/state").toByteArray());
     timer_.setTimerType(Qt::PreciseTimer);
     connect(&timer_, &QTimer::timeout, this, &MainWindow::tick);
+    autosaveTimer_.setInterval(120000);
+    connect(&autosaveTimer_, &QTimer::timeout, this, &MainWindow::autosave);
+    autosaveTimer_.start();
     lastSnapshot_ = QJsonDocument(project_.toJson()).toJson(QJsonDocument::Compact);
 
     connect(importer_, &Importer::inspected, this, [this](const MediaItem& m) {
@@ -312,6 +316,13 @@ void MainWindow::buildToolbar()
         if (!f.isEmpty()) openProject(f);
     });
     actOpen->setShortcut(QKeySequence::Open);
+    auto* recentBtn = new QToolButton;
+    recentBtn->setText("Zuletzt");
+    recentBtn->setPopupMode(QToolButton::InstantPopup);
+    recentMenu_ = new QMenu(recentBtn);
+    recentBtn->setMenu(recentMenu_);
+    tb->addWidget(recentBtn);
+    rebuildRecentMenu();
     actSave_ = tb->addAction("Speichern", this, [this] { saveProject(false); });
     actSave_->setShortcut(QKeySequence::Save);
     tb->addSeparator();
@@ -952,6 +963,7 @@ void MainWindow::openProject(const QString& path)
     project_ = *p;
     project_.path = path;
     QSettings().setValue("project/dir", QFileInfo(path).absolutePath());
+    addRecent(path);
     mediaId_.clear();
     clipId_.clear();
     time_ = 0;
@@ -1001,6 +1013,8 @@ bool MainWindow::saveProject(bool saveAs)
     }
     project_.path = path;
     dirty_ = false;
+    addRecent(path);
+    QFile::remove(path + "~");
     setWindowTitle(QFileInfo(path).fileName() + " – Video-App");
     status_->setText("Gespeichert: " + path);
     return true;
@@ -1324,6 +1338,39 @@ void MainWindow::autoCut()
     setMode(Mode::Film);
     seek(0);
     status_->setText(QString("Auto-Schnitt: %1 Clips, %2 s").arg(project_.clips.size()).arg(project_.filmDuration(), 0, 'f', 1));
+}
+
+void MainWindow::addRecent(const QString& path)
+{
+    QSettings st;
+    QStringList list = st.value("project/recent").toStringList();
+    list.removeAll(path);
+    list.prepend(path);
+    while (list.size() > 8) list.removeLast();
+    st.setValue("project/recent", list);
+    rebuildRecentMenu();
+}
+
+void MainWindow::rebuildRecentMenu()
+{
+    if (!recentMenu_) return;
+    recentMenu_->clear();
+    QStringList list = QSettings().value("project/recent").toStringList();
+    for (const QString& p : list) {
+        if (!QFileInfo::exists(p)) continue;
+        recentMenu_->addAction(QFileInfo(p).fileName(), this, [this, p] {
+            if (maybeSave()) openProject(p);
+        });
+    }
+    if (recentMenu_->isEmpty()) recentMenu_->addAction("(keine)")->setEnabled(false);
+}
+
+void MainWindow::autosave()
+{
+    // Sicherungskopie neben dem Projekt (bzw. im Zwischenordner, solange das Projekt keinen Namen hat)
+    if (!dirty_ || (project_.media.empty() && project_.clips.empty())) return;
+    QString path = project_.path.isEmpty() ? cacheDir_ + "/autosave.vaprojekt" : project_.path + "~";
+    project_.save(path);
 }
 
 void MainWindow::showKeys()

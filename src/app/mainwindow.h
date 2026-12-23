@@ -18,6 +18,7 @@ class QSlider;
 class QToolButton;
 class QAction;
 class QButtonGroup;
+class QMenu;
 class QCheckBox;
 
 namespace va::app {
@@ -75,6 +76,11 @@ private:
     void moveClip(int delta);
     void autoCut();
     void showKeys();
+    void autosave();
+    void addRecent(const QString& path);
+    void rebuildRecentMenu();
+    QMenu* recentMenu_ = nullptr;
+    QTimer autosaveTimer_;
     bool trackMode_ = false;
     void stitchNextThumbnail();
     void showExport();
