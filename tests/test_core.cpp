@@ -2,6 +2,7 @@
 #include <cmath>
 #include <QtTest>
 #include "core/beats.h"
+#include "core/project.h"
 #include <QFile>
 #include "core/pb.h"
 #include "core/geom.h"
@@ -322,7 +323,7 @@ private slots:
 
     void speedRamp()
     {
-        Clip c;
+        va::Clip c;
         c.start = 10;
         c.end = 14;
         QCOMPARE(c.outLength(), 4.0);
