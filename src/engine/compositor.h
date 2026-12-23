@@ -86,7 +86,7 @@ private:
         int w = 0, h = 0;
     };
     bool ensureTarget(Target& t, int w, int h);
-    bool renderInto(Target& t, const Clip& clip, double clipTime, std::string* error);
+    bool renderInto(Target& t, const Clip& clip, double clipTime, std::string* error, double yawOffsetDeg = 0);
     bool renderSourceInto(Target& t, const std::shared_ptr<Source>& src, double srcTime, const ViewState& view, const Stabilizer* stab, const ColorAdjust& ca, bool mirror, std::string* error);
     bool blend(const Target& a, const Target& b, double progress, const QString& type);
     /// Stabilisierer (vorbereitet über [t0, t1]) aus dem Cache; nullptr, wenn nicht stabilisierbar/aus.
@@ -110,6 +110,7 @@ private:
     Target a_, b_;
     GLuint outFbo_ = 0, outTex_ = 0;
     GLuint blendProg_ = 0, vao_ = 0;
+    double sharp_ = 0;
     std::string error_;
 };
 

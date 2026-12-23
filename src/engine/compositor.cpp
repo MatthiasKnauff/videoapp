@@ -90,11 +90,19 @@ static const char* BLEND_FRAG = R"GLSL(#version 330 core
 in vec2 vUv;
 out vec4 fragColor;
 uniform sampler2D uA, uB;
-uniform float uP, uAspect;
+uniform float uP, uAspect, uSharp;
+uniform vec2 uPx;          // 1 / Ausgabegröße
 uniform int uType;
+vec3 sharpen(sampler2D t, vec2 uv, float k) {
+  vec3 c = texture(t, uv).rgb;
+  if (k <= 0.0) return c;
+  vec3 blur = (texture(t, uv + vec2(uPx.x, 0.0)).rgb + texture(t, uv - vec2(uPx.x, 0.0)).rgb
+             + texture(t, uv + vec2(0.0, uPx.y)).rgb + texture(t, uv - vec2(0.0, uPx.y)).rgb) * 0.25;
+  return clamp(c + k * (c - blur), 0.0, 1.0);
+}
 void main() {
-  vec3 a = texture(uA, vUv).rgb;
-  vec3 b = texture(uB, vUv).rgb;
+  vec3 a = sharpen(uA, vUv, uSharp);
+  vec3 b = sharpen(uB, vUv, uSharp);
   float p = clamp(uP, 0.0, 1.0);
   vec3 c = b;
   if (uType == 1) c = mix(a, b, p);
@@ -106,7 +114,7 @@ void main() {
   else if (uType == 7) c = vUv.y < p ? b : a;
   else if (uType == 8) { vec2 uv = (vUv - 0.5) / (1.0 + 0.4 * p) + 0.5; vec3 az = texture(uA, uv).rgb; c = mix(az, b, smoothstep(0.3, 1.0, p)); }
   else if (uType == 9) { vec2 d = (vUv - 0.5) * vec2(uAspect, 1.0); float r = length(d) / length(vec2(0.5 * uAspect, 0.5)); c = r < p ? b : a; }
-  else if (uType == 10) { float s = smoothstep(0.0, 1.0, p); c = mix(a, b, s); }
+  else if (uType == 10) { float s = smoothstep(0.35, 0.65, p); c = mix(a, b, s); }
   fragColor = vec4(c, 1.0);
 }
 )GLSL";
@@ -339,7 +347,7 @@ bool Compositor::renderSourceInto(Target& t, const std::shared_ptr<Source>& src,
     return true;
 }
 
-bool Compositor::renderInto(Target& t, const Clip& clip, double clipTime, std::string* error)
+bool Compositor::renderInto(Target& t, const Clip& clip, double clipTime, std::string* error, double yawOffsetDeg)
 {
     auto src = source(clip.mediaId);
     if (!src) {
@@ -348,6 +356,7 @@ bool Compositor::renderInto(Target& t, const Clip& clip, double clipTime, std::s
     }
     double srcTime = clip.start + clip.srcAtOut(clipTime);
     ViewState view = clip.viewAtClipTime(clipTime);
+    view.yaw += yawOffsetDeg;
     StabMode mode = clip.stabDefault && project_ ? project_->stabDefault : clip.stab;
     double smooth = project_ ? project_->stabSmooth : 1.0;
     const Stabilizer* stab = stabilize_ ? stabFor("clip:" + clip.id, src, mode, smooth, clip.start, clip.end) : nullptr;
@@ -428,6 +437,8 @@ bool Compositor::blend(const Target& a, const Target& b, double progress, const 
     glUniform1f(glGetUniformLocation(blendProg_, "uP"), float(progress));
     glUniform1f(glGetUniformLocation(blendProg_, "uAspect"), float(double(outW_) / std::max(1, outH_)));
     glUniform1i(glGetUniformLocation(blendProg_, "uType"), blendType(type));
+    glUniform1f(glGetUniformLocation(blendProg_, "uSharp"), float(sharp_));
+    glUniform2f(glGetUniformLocation(blendProg_, "uPx"), 1.0f / std::max(1, outW_), 1.0f / std::max(1, outH_));
     glBindVertexArray(vao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
@@ -443,18 +454,29 @@ bool Compositor::renderFilm(double filmTime, std::string* error)
         return false;
     }
     const Clip& a = project_->clips[size_t(p.clipIndex)];
-    if (!renderInto(a_, a, p.clipTime, error)) return false;
+    sharp_ = a.color.sharpness;
     if (p.nextIndex >= 0) {
         const Clip& b = project_->clips[size_t(p.nextIndex)];
-        if (!renderInto(b_, b, p.nextTime, error)) return false;
+        double ya = 0, yb = 0;
+        if (p.transitionType == "schwenk") {
+            // 360°-Schwenk: Blick von A dreht nach rechts weg, Blick von B kommt von links herein
+            double e = p.transition * p.transition * (3 - 2 * p.transition);
+            ya = 120.0 * e;
+            yb = -120.0 * (1.0 - e);
+        }
+        if (!renderInto(a_, a, p.clipTime, error, ya)) return false;
+        if (!renderInto(b_, b, p.nextTime, error, yb)) return false;
+        sharp_ = a.color.sharpness * (1 - p.transition) + b.color.sharpness * p.transition;
         return blend(a_, b_, p.transition, p.transitionType);
     }
+    if (!renderInto(a_, a, p.clipTime, error)) return false;
     return blend(a_, a_, 1.0, "keiner");
 }
 
 bool Compositor::renderClip(size_t clipIndex, double clipTime, std::string* error)
 {
     if (!project_ || clipIndex >= project_->clips.size()) return false;
+    sharp_ = project_->clips[clipIndex].color.sharpness;
     if (!renderInto(a_, project_->clips[clipIndex], clipTime, error)) return false;
     return blend(a_, a_, 1.0, "keiner");
 }
@@ -471,6 +493,7 @@ bool Compositor::renderMedia(const QString& mediaId, double srcTime, const ViewS
     ColorAdjust ca;
     // Stabilisierung über die ganze Datei (einmal vorbereitet, dann je Zeit interpoliert)
     const Stabilizer* st = stab && stabilize_ ? stabFor("media:" + mediaId, src, mode, smooth, 0.0, src->item.duration) : nullptr;
+    sharp_ = 0;
     if (!renderSourceInto(a_, src, srcTime, view, st, ca, false, error)) return false;
     return blend(a_, a_, 1.0, "keiner");
 }
