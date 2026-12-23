@@ -70,6 +70,8 @@ static int cmdStill(const QStringList& args, QCommandLineParser& p)
         return 1;
     }
     // Naht-Diagnose: --naht aus|einfach|voll (einfach = ohne Nahtsuche und Angleich, nur Zwei-Band)
+    if (!p.value("rolling").isEmpty()) m.adjust.rollingDir = p.value("rolling").toInt();
+    if (p.isSet("rolling-flip2")) m.adjust.rollingFlip2 = true;
     if (p.value("naht") == "einfach") { m.adjust.seamCut = false; m.adjust.seamGain = false; m.adjust.seamFlow = false; }
     if (p.value("naht") == "aus") { m.adjust.seamCut = false; m.adjust.seamGain = false; m.adjust.seamFlow = false; m.adjust.blendWideDeg = 0; }
     Project proj;
@@ -165,6 +167,7 @@ static int cmdSchnell(const QStringList& args, QCommandLineParser& p)
         out() << "Fehler: " << m.error << "\n";
         return 1;
     }
+    if (!p.value("rolling").isEmpty()) m.adjust.rollingDir = p.value("rolling").toInt();
     Project proj;
     proj.media.push_back(m);
     proj.clipLength = p.value("laenge").toDouble() > 0 ? p.value("laenge").toDouble() : 3.0;
@@ -206,6 +209,8 @@ int main(int argc, char** argv)
     p.addOption({ "naht", "Naht-Diagnose: voll (Standard) | einfach | aus", "art", "voll" });
     p.addOption({ "art", "Blickart: normal | dewarp | zylinder | fisheye | planet | rundum | auto", "art", "" });
     p.addOption({ "entrauschen", "Entrauschen 0…1 (schnell)", "x", "0" });
+    p.addOption({ "rolling", "Rolling-Shutter-Ausgleich: 1 (Standard) | -1 | 0 aus (still)", "r", "" });
+    p.addOption({ "rolling-flip2", "zweiter Sensor gegenläufig (still, Diagnose)" });
     p.addOption({ "schaerfe", "Schärfe 0…1 (schnell)", "x", "0" });
     p.addOption({ "aus", "Ausgabedatei", "datei" });
     p.addOption({ "rundum", "Rundumbild statt flacher Ansicht" });

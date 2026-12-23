@@ -44,6 +44,9 @@ struct View {
     double hfovDeg = 90;            // horizontales Sichtfeld (flach bis ~150°, Fisheye/Planet bis 360°)
     dmat3 rigFromView = dmat3(1.0); // Ansicht → Rig (aus Stabilizer bzw. Blickrichtung)
     bool mirror = false;
+    // Rolling Shutter: Ansicht → Rig zur Auslesezeit der obersten bzw. untersten Sensorzeile (nur mit Lagedaten)
+    bool rolling = false;
+    dmat3 rigFromViewTop = dmat3(1.0), rigFromViewBottom = dmat3(1.0);
 };
 
 struct ColorSettings {

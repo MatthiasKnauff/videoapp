@@ -443,8 +443,18 @@ bool Compositor::renderSourceInto(Target& t, const std::shared_ptr<Source>& src,
     default: v.projection = render::Projection::Flat;
     }
     const Adjust& adj = src->item.adjust;
-    if (stab) v.rigFromView = stab->rigFromViewAt(srcTime, view.yaw, view.pitch, view.roll);
-    else v.rigFromView = Rig::worldToRig(adj) * v360(view.yaw, view.pitch, view.roll);
+    if (stab) {
+        v.rigFromView = stab->rigFromViewAt(srcTime, view.yaw, view.pitch, view.roll);
+        if (adj.rollingDir != 0 && src->readoutSec > 0) {
+            // Rolling Shutter: Lage zur Auslesezeit der obersten und untersten Zeile (Bildzeit = mittlere Zeile)
+            double half = 0.5 * src->readoutSec * adj.rollingDir;
+            v.rolling = true;
+            v.rigFromViewTop = stab->rigFromViewAt(srcTime - half, view.yaw, view.pitch, view.roll);
+            v.rigFromViewBottom = stab->rigFromViewAt(srcTime + half, view.yaw, view.pitch, view.roll);
+        }
+    } else {
+        v.rigFromView = Rig::worldToRig(adj) * v360(view.yaw, view.pitch, view.roll);
+    }
     render::ColorSettings cs;
     cs.input = src->item.colorInput;
     cs.output = output_;

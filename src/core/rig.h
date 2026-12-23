@@ -31,6 +31,8 @@ struct Adjust {
     bool seamGain = true;                      // Belichtungsangleich an der Naht (je Azimut, aus der Überlappung gemessen)
     bool seamCut = true;                       // Naht je Bild dorthin legen, wo beide Objektive übereinstimmen (Parallaxe)
     bool seamFlow = true;                      // Parallaxe-Ausgleich: beide Objektive an der Naht aufeinander zu verschieben
+    int rollingDir = 1;                        // Rolling-Shutter-Ausgleich: +1 oberste Zeile zuerst, −1 unterste zuerst, 0 aus
+    bool rollingFlip2 = false;                 // zweiter Sensor gegenläufig (um 180° gedreht verbaut)
     double stickConeDeg = 0;                   // Selfie-Stick ausblenden: Kegel (halber Öffnungswinkel) um stickDir, 0 = aus
     std::array<double, 3> stickDir { 0, 1, 0 }; // Richtung des Sticks im Rig-System (Insta360: Kameraunterseite = +y im Bild von Objektiv 0)
 };

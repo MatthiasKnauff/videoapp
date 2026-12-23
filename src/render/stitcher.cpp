@@ -69,6 +69,8 @@ out vec4 fragColor;
 uniform sampler2D uY0, uU0, uV0, uY1, uU1, uV1, uM0, uM1;
 uniform sampler3D uLut;
 uniform mat3 uRigFromView, uRot0, uRot1;
+uniform mat3 uRollTop0, uRollBottom0, uRollTop1, uRollBottom1; // Rolling Shutter je Objektiv: Rig(Bildmitte-Zeit) → Rig(Zeit der obersten/untersten Zeile)
+uniform int uRolling;
 uniform int uProj;
 uniform vec2 uTanHalf;
 uniform vec2 uTexPx;       // Größe der Y-Textur in Pixeln
@@ -173,6 +175,17 @@ bool lensUv(int i, vec3 dRig, out vec2 uv, out float w, out float theta) {
   return true;
 }
 
+// Rolling Shutter: Richtung (Rig, Bildmitte-Zeit) in die Lage zur Auslesezeit der getroffenen Sensorzeile von Objektiv i
+// umrechnen (eine Iteration: Zeile aus der Mittel-Lage, dann Lage dieser Zeile)
+vec3 rollRig(int i, vec3 dRig) {
+  if (uRolling == 0) return dRig;
+  vec2 uvT; float wT, tT;
+  if (!lensUv(i, dRig, uvT, wT, tT)) return dRig;
+  float f = clamp((uvT.y * uTexPx.y - (i == 0 ? uOff0.y : uOff1.y)) / uLensPx.y, 0.0, 1.0);
+  if (i == 0) return (uRollTop0 * (1.0 - f) + uRollBottom0 * f) * dRig;
+  return (uRollTop1 * (1.0 - f) + uRollBottom1 * f) * dRig;
+}
+
 void main() {
   vec2 ndc = vec2(vUv.x * 2.0 - 1.0, -(vUv.y * 2.0 - 1.0));
   if (uMirror == 1) ndc.x = -ndc.x;
@@ -224,8 +237,8 @@ void main() {
     for (int k = -3; k <= 3; ++k) {
       float del = float(k) * 0.01745;
       vec2 pa, pb; float wa, wb, ta, tb;
-      bool oa = lensUv(0, seamDir(phi, del - 0.5 * sdisp), pa, wa, ta);
-      bool ob = lensUv(1, seamDir(phi, del + 0.5 * sdisp), pb, wb, tb);
+      bool oa = lensUv(0, rollRig(0, seamDir(phi, del - 0.5 * sdisp)), pa, wa, ta);
+      bool ob = lensUv(1, rollRig(1, seamDir(phi, del + 0.5 * sdisp)), pb, wb, tb);
       if (!oa || !ob || wa < 0.3 || wb < 0.3) { ok = 0.0; break; }
       vec3 a = decodeInput(fetchYuvAt(uY0, uU0, uV0, pa, 2.0), uIn) * uGain0;
       vec3 b = decodeInput(fetchYuvAt(uY1, uU1, uV1, pb, 2.0), uIn) * uGain1;
@@ -248,6 +261,10 @@ void main() {
     d0 = tiltZ(dRig, -a);
     d1 = tiltZ(dRig, a);
   }
+  if (uRolling == 1) {
+    d0 = rollRig(0, d0);
+    d1 = rollRig(1, d1);
+  }
   bool ok0 = lensUv(0, d0, uv0, w0, t0);
   bool ok1 = lensUv(1, d1, uv1, w1, t1);
   if (uProbe == 0) {
@@ -268,8 +285,8 @@ void main() {
     // Kosten: Unterschied beider Objektive (Helligkeit und Farbe, mit Belichtungsangleich an der Naht)
     if (uFlowOn == 1) {
       float sdisp = texture(uFlow, vec2(vUv.x, 0.5)).r;
-      ok0 = lensUv(0, tiltZ(dRig, -0.5 * sdisp), uv0, w0, t0);
-      ok1 = lensUv(1, tiltZ(dRig, 0.5 * sdisp), uv1, w1, t1);
+      ok0 = lensUv(0, rollRig(0, tiltZ(dRig, -0.5 * sdisp)), uv0, w0, t0);
+      ok1 = lensUv(1, rollRig(1, tiltZ(dRig, 0.5 * sdisp)), uv1, w1, t1);
       c0 = ok0 ? fetchYuv(uY0, uU0, uV0, uv0) : vec3(0.0);
       c1 = ok1 ? fetchYuv(uY1, uU1, uV1, uv1) : vec3(0.0);
     }
@@ -776,6 +793,16 @@ bool Stitcher::render(const View& view, const ColorSettings& cs, int targetFbo)
     glBindTexture(GL_TEXTURE_3D, lut_);
     glUniform1i(U("uLut"), 8);
     setMat3(this, U("uRigFromView"), view.rigFromView);
+    {
+        dmat3 inv = glm::inverse(view.rigFromView);
+        dmat3 top = view.rolling ? view.rigFromViewTop * inv : dmat3(1.0), bottom = view.rolling ? view.rigFromViewBottom * inv : dmat3(1.0);
+        setMat3(this, U("uRollTop0"), top);
+        setMat3(this, U("uRollBottom0"), bottom);
+        // zweiter Sensor ggf. um 180° gedreht verbaut: dann wurde die gespeicherte oberste Zeile zuletzt gelesen
+        setMat3(this, U("uRollTop1"), adj_.rollingFlip2 ? bottom : top);
+        setMat3(this, U("uRollBottom1"), adj_.rollingFlip2 ? top : bottom);
+        glUniform1i(U("uRolling"), view.rolling ? 1 : 0);
+    }
     dmat3 id(1.0);
     setMat3(this, U("uRot0"), rig_.worldToLens(0, adj_, id));
     setMat3(this, U("uRot1"), rig_.worldToLens(1, adj_, id));
@@ -1002,6 +1029,15 @@ void Stitcher::findSeam(GLint uProbeLoc)
         }
     }
     auto path = dpPath(cost, P, D, 0.06f);
+    if (std::getenv("VA_DEBUG_SEAM")) {
+        double sum = 0;
+        int n = 0;
+        for (int x = 0; x < P; ++x) {
+            const float* p = &px[(size_t(path[size_t(x)]) * P + x) * 4];
+            if (p[1] > 0.5f) { sum += p[0]; ++n; }
+        }
+        std::fprintf(stderr, "Nahtkosten entlang des Verlaufs: %.4f (n=%d)\n", n ? sum / n : 0.0, n);
+    }
     std::vector<float> sh((size_t)P);
     for (int x = 0; x < P; ++x) sh[size_t(x)] = float((path[size_t(x)] - mid) * (2.0 * kCutMaxDeg * D2R) / (D - 1));
     if (!shiftValid_ || shift_.size() != size_t(P)) {

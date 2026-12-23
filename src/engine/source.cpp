@@ -161,6 +161,7 @@ std::shared_ptr<Source> loadSource(const MediaItem& item, QString* error)
                 }
                 s->attitude = AttitudeTrack::fromDji(frames, clip->imuRateHz.value_or(0));
                 s->imuLoaded = !s->attitude.empty();
+                if (clip->sensorReadoutNs) s->readoutSec = double(*clip->sensorReadoutNs) * 1e-9;
             }
         }
     } else if (lower.endsWith(".insv")) {
@@ -182,6 +183,7 @@ std::shared_ptr<Source> loadSource(const MediaItem& item, QString* error)
                 }
                 double delta = f.meta.gyroTimestampMs.value_or(0) * 1000.0;
                 double fps = item.fps > 0 ? item.fps : 30;
+                if (f.meta.rollingShutterMs) s->readoutSec = *f.meta.rollingShutterMs * 1e-3;
                 for (size_t k = 0; base + k < f.exposure.size(); ++k) {
                     const auto& e = f.exposure[base + k];
                     s->clock.add(double(k) / fps, double(e.first) + delta - e.second * 0.5e6);

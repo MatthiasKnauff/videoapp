@@ -23,6 +23,7 @@ struct Source {
     AttitudeTrack attitude;
     FrameClock clock;
     bool imuLoaded = false;
+    double readoutSec = 0;          // Rolling Shutter: Auslesedauer eines Bildes (s), 0 = unbekannt
     QString error;
 
     bool stabilizable() const { return !attitude.empty() && !clock.empty(); }
