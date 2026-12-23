@@ -164,7 +164,7 @@ void MusicDialog::search()
         QJsonDocument doc = QJsonDocument::fromJson(rep->readAll());
         QJsonArray arr = src == "openverse" ? doc.object()["results"].toArray() : doc.object()["results"].toArray();
         for (const QJsonValue& v : arr) {
-            QJsonObject o = v.toObject();
+            const QJsonObject o = v.toObject();
             MusicHit h;
             h.source = src;
             if (src == "openverse") {
