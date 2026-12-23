@@ -75,7 +75,8 @@ private:
     void stitchNextThumbnail();
     void showExport();
     Clip* currentClip();
-    int currentClipIndex() const;
+    int currentClipIndex() const;      // Film-Ansicht: Clip unter dem Abspielkopf; Clip-Ansicht: gewählter Clip
+    int indexOfClip(const QString& id) const;
     ViewState& freeView(const QString& mediaId);
     double aspectRatio() const;
 

@@ -326,7 +326,9 @@ void MainWindow::buildUi()
         Clip* c = currentClip();
         if (!c) return;
         play(false);
-        if (mode_ == Mode::Film) seek(project_.clipFilmStart(size_t(currentClipIndex())) + t);
+        int ci = indexOfClip(clipId_);
+        if (ci < 0) return;
+        if (mode_ == Mode::Film) seek(project_.clipFilmStart(size_t(ci)) + t);
         else seek(c->start + c->srcAtOut(t));
     });
 }
@@ -596,9 +598,9 @@ void MainWindow::selectClip(const QString& id, bool seekToClip)
     }
     if (seekToClip) {
         if (mode_ == Mode::Clip) time_ = c->start;
-        else time_ = project_.clipFilmStart(size_t(currentClipIndex()));
+        else time_ = project_.clipFilmStart(size_t(indexOfClip(id)));
     }
-    double ct = mode_ == Mode::Clip ? std::clamp(c->outAtSrc(time_ - c->start), 0.0, c->outLength()) : std::clamp(time_ - project_.clipFilmStart(size_t(currentClipIndex())), 0.0, c->outLength());
+    double ct = mode_ == Mode::Clip ? std::clamp(c->outAtSrc(time_ - c->start), 0.0, c->outLength()) : std::clamp(time_ - project_.clipFilmStart(size_t(indexOfClip(id))), 0.0, c->outLength());
     clipPanel_->setClip(&project_, c, ct);
     render();
     updateTimeLabel();
@@ -607,6 +609,13 @@ void MainWindow::selectClip(const QString& id, bool seekToClip)
 Clip* MainWindow::currentClip()
 {
     return clipId_.isEmpty() ? nullptr : project_.clipById(clipId_);
+}
+
+int MainWindow::indexOfClip(const QString& id) const
+{
+    for (size_t i = 0; i < project_.clips.size(); ++i)
+        if (project_.clips[i].id == id) return int(i);
+    return -1;
 }
 
 int MainWindow::currentClipIndex() const
@@ -634,7 +643,7 @@ void MainWindow::setMode(Mode m)
     actFilmView_->setChecked(m == Mode::Film);
     if (m == Mode::Film) {
         timeline_->setMode(Timeline::Mode::Film);
-        time_ = currentClip() ? project_.clipFilmStart(size_t(currentClipIndex())) : 0;
+        time_ = indexOfClip(clipId_) >= 0 ? project_.clipFilmStart(size_t(indexOfClip(clipId_))) : 0;
     } else {
         timeline_->setMode(Timeline::Mode::Clip);
         Clip* c = currentClip();
@@ -686,7 +695,7 @@ void MainWindow::render()
         } else {
             Clip* c = currentClip();
             if (c && c->mediaId == mediaId_ && time_ >= c->start && time_ <= c->end) {
-                viewer_->showClip(currentClipIndex(), c->outAtSrc(time_ - c->start));
+                viewer_->showClip(indexOfClip(clipId_), c->outAtSrc(time_ - c->start));
             } else {
                 viewer_->showMedia(mediaId_, time_, freeView(mediaId_), project_.stabDefault != StabMode::Off);
             }
@@ -1087,12 +1096,7 @@ void MainWindow::trackSubject(const QPoint& pos)
     viewer_->setCursor(Qt::ArrowCursor);
     Clip* c = currentClip();
     if (!c) return;
-    int idx = currentClipIndex();
-    if (mode_ == Mode::Film) {
-        // im Film: Clip unter dem Abspielkopf
-        for (size_t i = 0; i < project_.clips.size(); ++i)
-            if (project_.clips[i].id == clipId_) idx = int(i);
-    }
+    int idx = indexOfClip(clipId_);
     if (idx < 0) return;
     double ct = mode_ == Mode::Film ? std::clamp(time_ - project_.clipFilmStart(size_t(idx)), 0.0, c->outLength()) : std::clamp(c->outAtSrc(time_ - c->start), 0.0, c->outLength());
     ViewState view = c->viewAtClipTime(ct);
