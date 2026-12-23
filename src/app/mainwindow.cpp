@@ -17,7 +17,10 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
+#include <QFormLayout>
+#include <QDialog>
 #include <QMimeData>
 #include <QPushButton>
 #include <QRadioButton>
@@ -427,7 +430,55 @@ void MainWindow::buildToolbar()
     viewGroup->addAction(actClipView_);
     viewGroup->addAction(actFilmView_);
     tb->addSeparator();
-    tb->addAction("Musik …", this, &MainWindow::chooseMusic);
+    auto* musicBtn = new QToolButton;
+    musicBtn->setText("Musik");
+    musicBtn->setPopupMode(QToolButton::InstantPopup);
+    auto* musicMenu = new QMenu(musicBtn);
+    musicMenu->addAction("Musik wählen …", this, &MainWindow::chooseMusic);
+    musicMenu->addAction("Lautstärke / Ausblenden / Versatz …", this, [this] {
+        if (!project_.music) {
+            chooseMusic();
+            if (!project_.music) return;
+        }
+        QDialog dlg(this);
+        dlg.setWindowTitle("Musik-Einstellungen");
+        auto* form = new QFormLayout(&dlg);
+        auto* gain = new QSlider(Qt::Horizontal);
+        gain->setRange(0, 100);
+        gain->setValue(int(project_.music->gain * 100));
+        form->addRow("Lautstärke", gain);
+        auto* fade = new QDoubleSpinBox;
+        fade->setRange(0, 10);
+        fade->setSuffix(" s");
+        fade->setValue(project_.music->fadeOut);
+        form->addRow("Ausblenden am Ende", fade);
+        auto* offset = new QDoubleSpinBox;
+        offset->setRange(0, 3600);
+        offset->setDecimals(2);
+        offset->setSuffix(" s");
+        offset->setValue(project_.music->offset);
+        offset->setToolTip("Stelle im Musikstück, die auf den Filmanfang fällt");
+        form->addRow("Einstieg im Stück", offset);
+        auto* info = new QLabel(QString("%1%2%3").arg(project_.music->title).arg(project_.music->artist.isEmpty() ? "" : " – " + project_.music->artist).arg(project_.music->license.isEmpty() ? "" : "\nLizenz: " + project_.music->license));
+        info->setWordWrap(true);
+        form->addRow(info);
+        auto* ok = new QPushButton("OK");
+        form->addRow(ok);
+        connect(ok, &QPushButton::clicked, &dlg, &QDialog::accept);
+        if (dlg.exec() == QDialog::Accepted) {
+            project_.music->gain = gain->value() / 100.0;
+            project_.music->fadeOut = fade->value();
+            project_.music->offset = offset->value();
+            projectChanged(true);
+        }
+    });
+    musicMenu->addAction("Musik entfernen", this, [this] {
+        if (!project_.music) return;
+        project_.music.reset();
+        projectChanged(true);
+    });
+    musicBtn->setMenu(musicMenu);
+    tb->addWidget(musicBtn);
     beatSnap_ = new QCheckBox("auf Beat schneiden");
     beatSnap_->setToolTip("Clipgrenzen auf die Beats der Musik rasten (Cliplänge auf ganze Beats)");
     tb->addWidget(beatSnap_);
