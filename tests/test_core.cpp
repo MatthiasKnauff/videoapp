@@ -1,6 +1,7 @@
 // Tests des Kerns: Protobuf, Geometrie, Linsenmodelle, DJI- und Insta360-Parser.
 #include <cmath>
 #include <QtTest>
+#include <QJsonDocument>
 #include "core/beats.h"
 #include "core/project.h"
 #include <QFile>
@@ -379,6 +380,26 @@ private slots:
         QCOMPARE(q.exportSettings.aspect, QString("4:5"));
         QCOMPARE(q.exportSettings.longEdge, 2160);
         QVERIFY(std::abs(q.clips[0].outLength() - c->outLength()) < 1e-9);
+    }
+
+    void projectOldFormat()
+    {
+        // Projektdatei der ersten C++-Version: Export mit width/height statt longEdge, Clips ohne speedRamp/denoise
+        const char* json = R"({"version":3,"media":[{"id":"m1","path":"/x.osv","name":"x.osv","kind":"dualfisheye","duration":30,"fps":50,"width":3840,"height":3840}],
+            "clips":[{"id":"c1","mediaId":"m1","start":10,"end":13,"speed":1,"keyframes":[{"t":0,"yaw":0,"pitch":0,"roll":0,"fov":90,"kind":"normal","easing":"weich"}],
+            "transition":{"type":"ueberblenden","duration":0.5},"color":{"brightness":0,"contrast":1,"saturation":1,"sharpness":0,"exposure":0},"stab":"horizont-folgt","stabDefault":true,"gain":1,"mirror":false}],
+            "export":{"aspect":"16:9","bitrateMbps":0,"format":"sdr","fps":0,"height":720,"quality":20,"stabilize":true,"width":1280},"clipLength":3})";
+        QJsonParseError pe;
+        QJsonDocument doc = QJsonDocument::fromJson(json, &pe);
+        QVERIFY2(pe.error == QJsonParseError::NoError, qPrintable(pe.errorString()));
+        va::Project p = va::Project::fromJson(doc.object());
+        QCOMPARE(p.clips.size(), size_t(1));
+        QCOMPARE(p.exportSettings.longEdge, 1280);
+        QCOMPARE(p.exportSettings.aspect, QString("16:9"));
+        QVERIFY(p.clips[0].speedRamp.empty());
+        QCOMPARE(p.clips[0].color.denoise, 0.0);
+        QCOMPARE(p.clips[0].outLength(), 3.0);
+        QCOMPARE(p.media[0].kind, va::MediaKind::DualFisheye);
     }
 };
 
