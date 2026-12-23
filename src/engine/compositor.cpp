@@ -3,6 +3,7 @@
 #include <QOpenGLContext>
 #include <algorithm>
 #include <cmath>
+#include <thread>
 
 namespace va::engine {
 
@@ -65,8 +66,17 @@ bool ClipPlayer::frameAt(double t, bool& changed)
     }
     for (int guard = 0; guard < 400; ++guard) {
         media::Frame tmp[2];
+        bool ok[2] = { true, true };
+        if (n_ == 2) {
+            // beide Objektivspuren parallel decodieren (eigene Decoder, kein gemeinsamer Zustand)
+            std::thread th([&] { ok[1] = dec_[1]->next(tmp[1]); });
+            ok[0] = dec_[0]->next(tmp[0]);
+            th.join();
+        } else {
+            ok[0] = dec_[0]->next(tmp[0]);
+        }
         for (int i = 0; i < n_; ++i) {
-            if (!dec_[i]->next(tmp[i])) {
+            if (!ok[i]) {
                 if (lastPts_ >= 0) return true; // Ende: letztes Bild behalten
                 return false;
             }
