@@ -1,4 +1,5 @@
 #include "timeline.h"
+#include "theme.h"
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -177,19 +178,19 @@ void Timeline::paintEvent(QPaintEvent*)
 {
     QPainter g(this);
     g.setRenderHint(QPainter::Antialiasing, true);
-    g.fillRect(rect(), QColor(246, 247, 249));
+    g.fillRect(rect(), theme::kBack);
     rebuildBands();
     QRect sr = stripRect();
     double pps = pxPerSec();
     double dur = duration();
 
     // Lineal
-    g.fillRect(rulerRect(), QColor(234, 236, 240));
+    g.fillRect(rulerRect(), theme::kWindow);
     static const double steps[] = { 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600 };
     double step = 600;
     for (double st : steps)
         if (st * pps >= 60) { step = st; break; }
-    g.setPen(QColor(110, 115, 125));
+    g.setPen(theme::kMuted);
     QFont f = g.font();
     f.setPointSizeF(8);
     g.setFont(f);
@@ -200,10 +201,10 @@ void Timeline::paintEvent(QPaintEvent*)
     }
 
     // Streifen
-    g.fillRect(sr, QColor(228, 230, 235));
+    g.fillRect(sr, theme::kBack);
     if (!project_ || dur <= 0) {
-        g.setPen(QColor(120, 125, 135));
-        g.drawText(sr, Qt::AlignCenter, mode_ == Mode::Clip ? "Datei links auswählen – dann ins Bild klicken, um Clips zu setzen" : "Noch keine Clips");
+        g.setPen(theme::kMuted);
+        g.drawText(sr, Qt::AlignCenter, mode_ == Mode::Clip ? "Datei links auswählen – dann hier klicken, um Clips zu setzen" : "Noch keine Clips");
         return;
     }
     if (mode_ == Mode::Clip) {
@@ -225,18 +226,37 @@ void Timeline::paintEvent(QPaintEvent*)
                 }
             }
         }
-        // Clips als Bänder
+        // Nicht verwendetes Material abdunkeln: hell bleibt, was im Film landet
+        QPainterPath unused;
+        unused.addRect(sr);
         for (const Band& b : bands_) {
-            bool sel = b.id == selected_;
-            QColor fill = sel ? QColor(255, 170, 40, 110) : QColor(60, 140, 255, 90);
-            g.fillRect(b.rect, fill);
-            g.setPen(QPen(sel ? QColor(230, 120, 0) : QColor(40, 110, 220), 2));
-            g.drawRect(b.rect);
-            // Griffe
-            g.fillRect(QRectF(b.rect.left(), b.rect.top(), kHandle, b.rect.height()), sel ? QColor(230, 120, 0) : QColor(40, 110, 220));
-            g.fillRect(QRectF(b.rect.right() - kHandle, b.rect.top(), kHandle, b.rect.height()), sel ? QColor(230, 120, 0) : QColor(40, 110, 220));
-            g.setPen(Qt::white);
-            g.drawText(b.rect.adjusted(kHandle + 3, 2, -kHandle - 3, -2), Qt::AlignLeft | Qt::AlignTop, QString("%1 s").arg(b.t1 - b.t0, 0, 'f', 1));
+            QPainterPath used;
+            used.addRect(b.rect);
+            unused -= used;
+        }
+        g.fillPath(unused, QColor(14, 16, 19, 165));
+        // Clips als Rahmen mit Griffen
+        for (const Band& b : bands_) {
+            const QColor col = b.id == selected_ ? theme::kAccent : theme::kClip;
+            g.setPen(QPen(col, 2));
+            g.setBrush(Qt::NoBrush);
+            g.drawRoundedRect(b.rect.adjusted(1, 1, -1, -1), 4, 4);
+            for (double x : { b.rect.left(), b.rect.right() - kHandle }) {
+                QPainterPath handle;
+                handle.addRoundedRect(QRectF(x, b.rect.top(), kHandle, b.rect.height()), 3, 3);
+                g.fillPath(handle, col);
+                g.setPen(QPen(theme::kBack, 1));
+                double cx = x + kHandle / 2.0, cy = b.rect.center().y();
+                g.drawLine(QPointF(cx, cy - 8), QPointF(cx, cy + 8));
+            }
+            if (b.rect.width() > 60) {
+                QRectF tag(b.rect.left() + kHandle + 4, b.rect.top() + 5, 40, 17);
+                QPainterPath tp;
+                tp.addRoundedRect(tag, 4, 4);
+                g.fillPath(tp, QColor(14, 16, 19, 190));
+                g.setPen(theme::kText);
+                g.drawText(tag, Qt::AlignCenter, QString("%1 s").arg(b.t1 - b.t0, 0, 'f', 1));
+            }
             // Keyframe-Marken (Blickführung) als kleine Dreiecke am unteren Rand
             if (const Clip* c = project_->clipById(b.id)) {
                 if (c->keyframes.size() > 1 || (c->keyframes.size() == 1 && c->keyframes[0].t > 0.01)) {
@@ -257,7 +277,7 @@ void Timeline::paintEvent(QPaintEvent*)
             double t = xToTime(hover_.x());
             double a = std::max(0.0, t - len / 2), b = std::min(dur, a + len);
             QRectF r(timeToX(a), sr.top() + 2, (b - a) * pps, sr.height() - 4);
-            g.setPen(QPen(QColor(40, 110, 220), 1, Qt::DashLine));
+            g.setPen(QPen(theme::kText, 1, Qt::DashLine));
             g.setBrush(Qt::NoBrush);
             g.drawRect(r);
         }
@@ -268,7 +288,7 @@ void Timeline::paintEvent(QPaintEvent*)
             const Clip* c = project_->clipById(b.id);
             bool sel = b.id == selected_;
             QRectF r = b.rect;
-            g.fillRect(r, sel ? QColor(255, 236, 200) : QColor(255, 255, 255));
+            g.fillRect(r, theme::kField);
             if (c) {
                 auto it = thumbs_.find(c->mediaId);
                 if (it != thumbs_.end() && !it->images.isEmpty()) {
@@ -288,21 +308,21 @@ void Timeline::paintEvent(QPaintEvent*)
                 g.fillRect(QRectF(r.left() + 2, r.top() + 2, std::min(r.width() - 4, 150.0), 16), QColor(0, 0, 0, 120));
                 g.drawText(QRectF(r.left() + 5, r.top() + 2, std::min(r.width() - 6, 150.0), 16), Qt::AlignLeft | Qt::AlignVCenter, QString("%1 · %2 s").arg(m ? m->name.left(18) : "?").arg(c->outLength(), 0, 'f', 1));
             }
-            g.setPen(QPen(sel ? QColor(230, 120, 0) : QColor(150, 155, 165), sel ? 2 : 1));
+            g.setPen(QPen(sel ? theme::kAccent : theme::kLine, sel ? 2 : 1));
             g.setBrush(Qt::NoBrush);
             g.drawRect(r);
             // Übergang zum nächsten Clip
             if (c && i + 1 < bands_.size() && c->transition.type != "keiner") {
                 double ov = std::min(c->transition.duration, std::min(c->outLength(), project_->clips[i + 1].outLength()) / 2);
                 QRectF tr(timeToX(b.t1 - ov), r.top(), ov * pps, r.height());
-                g.fillRect(tr, QColor(120, 90, 200, 70));
+                g.fillRect(tr, QColor(255, 255, 255, 60));
             }
         }
         if (project_->music) {
             QRect mr = musicRect();
-            g.fillRect(mr, QColor(220, 232, 250));
+            g.fillRect(mr, theme::kField);
             const MusicTrack& mt = *project_->music;
-            g.setPen(QColor(60, 90, 160));
+            g.setPen(theme::kMusic);
             g.drawText(mr.adjusted(6, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, QString("♪ %1%2").arg(mt.title.isEmpty() ? QFileInfo(mt.path).fileName() : mt.title).arg(mt.bpm > 0 ? QString("  %1 BPM").arg(mt.bpm, 0, 'f', 0) : ""));
             for (double bt : mt.beats) {
                 double t = bt - mt.offset;
@@ -315,13 +335,13 @@ void Timeline::paintEvent(QPaintEvent*)
     // Abspielkopf
     double px = timeToX(time_);
     if (px >= 0 && px <= width()) {
-        g.setPen(QPen(QColor(220, 40, 40), 2));
+        g.setPen(QPen(Qt::white, 2));
         g.drawLine(QPointF(px, 0), QPointF(px, height()));
         QPainterPath tri;
         tri.moveTo(px - 6, 0);
         tri.lineTo(px + 6, 0);
         tri.lineTo(px, 8);
-        g.fillPath(tri, QColor(220, 40, 40));
+        g.fillPath(tri, Qt::white);
     }
 }
 

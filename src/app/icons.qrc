@@ -1,5 +1,11 @@
 <!DOCTYPE RCC><RCC version="1.0">
 <qresource prefix="/">
     <file>icons/icon_256.png</file>
+    <file>icons/down.png</file>
+    <file>icons/down@2x.png</file>
+    <file>icons/up.png</file>
+    <file>icons/up@2x.png</file>
+    <file>icons/check.png</file>
+    <file>icons/check@2x.png</file>
 </qresource>
 </RCC>

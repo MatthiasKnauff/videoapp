@@ -47,6 +47,8 @@ private:
     enum class Mode { Clip, Film };
     void buildUi();
     void buildToolbar();
+    QWidget* buildFilmSettings();
+    void showPlaying(bool on);
     void applyProjectToUi();
     void refreshMediaList();
     void selectMedia(const QString& id);
@@ -112,7 +114,7 @@ private:
     QListWidget* mediaList_ = nullptr;
     QLabel* timeLabel_ = nullptr;
     QLabel* status_ = nullptr;
-    QToolButton* playBtn_ = nullptr;
+    QToolButton *playBtn_ = nullptr, *clipBtn_ = nullptr;
     QDoubleSpinBox* clipLen_ = nullptr;
     QButtonGroup* lenGroup_ = nullptr;
     QComboBox* aspect_ = nullptr;

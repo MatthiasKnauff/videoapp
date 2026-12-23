@@ -36,7 +36,7 @@ in den Windows-Sicherheitseinstellungen ausschalten (ein Ausnahme-Eintrag je Pro
 - **Export**: Hochformat 9:16 (Standard), 4:5, 1:1, 16:9, 2,35:1 · 4K/2,7K/Full HD/HD ·
   HDR HLG oder PQ (HEVC 10 Bit), Dolby Vision 8.1 (über dovi_tool), SDR HEVC oder H.264.
   Mit Nvidia-Karte wird NVENC genutzt, sonst x265/x264.
-- **Projekt** speichern/öffnen (.vaprojekt), Rückgängig/Wiederholen.
+- **Projekt** speichern/öffnen (.vaprojekt), Rückgängig/Wiederholen (Menü „Projekt“ oben links).
 
 ## Tasten
 

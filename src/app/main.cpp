@@ -3,6 +3,7 @@
 #include <QSurfaceFormat>
 #include "mainwindow.h"
 #include "media/probe.h"
+#include "theme.h"
 
 int main(int argc, char** argv)
 {
@@ -12,6 +13,7 @@ int main(int argc, char** argv)
     fmt.setSwapInterval(1);
     QSurfaceFormat::setDefaultFormat(fmt);
     QApplication app(argc, argv);
+    va::app::theme::apply(app);
     app.setWindowIcon(QIcon(":/icons/icon_256.png"));
     QCoreApplication::setOrganizationName("Knauff");
     QCoreApplication::setApplicationName("VideoApp");

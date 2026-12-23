@@ -85,7 +85,7 @@ ExportDialog::ExportDialog(const Project& project, const QString& cacheDir, QWid
     lay->addLayout(form);
     hint_ = new QLabel;
     hint_->setWordWrap(true);
-    hint_->setStyleSheet("color:#666;");
+    hint_->setProperty("muted", true);
     lay->addWidget(hint_);
     bar_ = new QProgressBar;
     bar_->setRange(0, 1000);

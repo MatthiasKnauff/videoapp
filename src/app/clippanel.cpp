@@ -12,6 +12,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace va::app {
 
@@ -30,21 +31,43 @@ ClipPanel::ClipPanel(QWidget* parent)
     setClip(nullptr, nullptr, 0);
 }
 
+/// Zeile mit Regler und mitlaufender Wertanzeige
+static void addValueRow(QFormLayout* form, const QString& name, QSlider* s, std::function<QString(int)> text)
+{
+    auto* l = new QLabel(text(s->value()));
+    l->setMinimumWidth(48);
+    l->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    l->setProperty("muted", true);
+    QObject::connect(s, &QSlider::valueChanged, l, [l, text](int v) { l->setText(text(v)); });
+    auto* row = new QWidget;
+    auto* h = new QHBoxLayout(row);
+    h->setContentsMargins(0, 0, 0, 0);
+    h->addWidget(s, 1);
+    h->addWidget(l);
+    form->addRow(name, row);
+}
+
 void ClipPanel::build()
 {
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     title_ = new QLabel("Kein Clip gewählt");
-    title_->setStyleSheet("font-weight:600; padding:4px;");
+    title_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    title_->setTextFormat(Qt::RichText);
+    title_->setContentsMargins(12, 10, 12, 8);
+    title_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    title_->setMinimumHeight(2 * title_->fontMetrics().lineSpacing() + 20); // Name und Zeitbereich
     outer->addWidget(title_);
     auto* scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     body_ = new QWidget;
     scroll->setWidget(body_);
     outer->addWidget(scroll, 1);
     auto* lay = new QVBoxLayout(body_);
-    lay->setContentsMargins(6, 2, 6, 6);
+    lay->setContentsMargins(12, 0, 8, 12);
+    lay->setSpacing(4);
 
     // Blick
     auto* gView = new QGroupBox("Blick");
@@ -78,7 +101,9 @@ void ClipPanel::build()
     auto addSlider = [&](const QString& name, QSlider*& s, QLabel*& l, int lo, int hi, int val) {
         s = slider(lo, hi, val);
         l = new QLabel;
-        l->setMinimumWidth(42);
+        l->setMinimumWidth(48);
+        l->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        l->setProperty("muted", true);
         auto* row = new QWidget;
         auto* h = new QHBoxLayout(row);
         h->setContentsMargins(0, 0, 0, 0);
@@ -99,20 +124,20 @@ void ClipPanel::build()
     keys_->setMaximumHeight(90);
     kl->addWidget(keys_);
     auto* kb = new QHBoxLayout;
-    addKey_ = new QPushButton("Keyframe hier setzen");
+    addKey_ = new QPushButton("Hier setzen");
     delKey_ = new QPushButton("Entfernen");
     kb->addWidget(addKey_);
     kb->addWidget(delKey_);
     kl->addLayout(kb);
-    auto* trackBtn = new QPushButton("Motiv verfolgen (dann ins Bild klicken)");
-    trackBtn->setToolTip("Der Blick folgt dem angeklickten Motiv über den ganzen Clip (Keyframes werden erzeugt)");
+    auto* trackBtn = new QPushButton("Motiv verfolgen");
+    trackBtn->setToolTip("Danach im Bild auf das Motiv klicken: Der Blick folgt ihm über den ganzen Clip (Keyframes werden erzeugt)");
     kl->addWidget(trackBtn);
     connect(trackBtn, &QPushButton::clicked, this, &ClipPanel::trackRequested);
     auto* ef = new QFormLayout;
     easing_ = new QComboBox;
     easing_->setToolTip("Wie der Blick zum nächsten Keyframe läuft: weich (beschleunigt/bremst), linear (gleichmäßig), halten (springt am Ende)");
     easing_->addItems({ "weich", "linear", "halten" });
-    ef->addRow("Übergang zum nächsten", easing_);
+    ef->addRow("Bewegung", easing_);
     kl->addLayout(ef);
     lay->addWidget(gKeys);
 
@@ -137,14 +162,18 @@ void ClipPanel::build()
     rampSpeed_->setSingleStep(0.25);
     rampSpeed_->setValue(1.0);
     rampSpeed_->setSuffix("×");
-    rampAdd_ = new QPushButton("hier setzen");
-    rampDel_ = new QPushButton("entfernen");
-    rampClear_ = new QPushButton("Rampe aus");
-    rh->addWidget(rampSpeed_);
+    rampAdd_ = new QPushButton("Setzen");
+    rampDel_ = new QPushButton("Entfernen");
+    rampClear_ = new QPushButton("Rampe löschen");
+    rh->addWidget(rampSpeed_, 1);
     rh->addWidget(rampAdd_);
-    rh->addWidget(rampDel_);
-    rh->addWidget(rampClear_);
     fp->addRow("", rrow);
+    auto* rrow2 = new QWidget;
+    auto* rh2 = new QHBoxLayout(rrow2);
+    rh2->setContentsMargins(0, 0, 0, 0);
+    rh2->addWidget(rampDel_);
+    rh2->addWidget(rampClear_);
+    fp->addRow("", rrow2);
     mirror_ = new QCheckBox("Spiegeln");
     fp->addRow("", mirror_);
     stab_ = new QComboBox;
@@ -155,7 +184,7 @@ void ClipPanel::build()
     stab_->addItem("Nur Horizont", stabModeName(StabMode::HorizonOnly));
     fp->addRow("Stabilisierung", stab_);
     gain_ = slider(0, 200, 100);
-    fp->addRow("Lautstärke", gain_);
+    addValueRow(fp, "Lautstärke", gain_, [](int v) { return QString("%1 %").arg(v); });
     lay->addWidget(gPlay);
 
     // Übergang
@@ -180,20 +209,28 @@ void ClipPanel::build()
     bright_ = slider(-100, 100, 0);
     contrast_ = slider(50, 200, 100);
     sat_ = slider(0, 200, 100);
-    fc->addRow("Belichtung", expo_);
-    fc->addRow("Helligkeit", bright_);
-    fc->addRow("Kontrast", contrast_);
-    fc->addRow("Sättigung", sat_);
+    addValueRow(fc, "Belichtung", expo_, [](int v) { return QString("%1 EV").arg(v / 100.0, 0, 'f', 1); });
+    addValueRow(fc, "Helligkeit", bright_, [](int v) { return QString::number(v); });
+    addValueRow(fc, "Kontrast", contrast_, [](int v) { return QString::number(v); });
+    addValueRow(fc, "Sättigung", sat_, [](int v) { return QString::number(v); });
     sharp_ = slider(0, 100, 0);
-    fc->addRow("Schärfe", sharp_);
+    addValueRow(fc, "Schärfe", sharp_, [](int v) { return QString::number(v); });
     denoise_ = slider(0, 100, 0);
     denoise_->setToolTip("Entrauschen (räumlich und über Nachbarbilder) – für Nachtaufnahmen");
-    fc->addRow("Entrauschen", denoise_);
+    addValueRow(fc, "Entrauschen", denoise_, [](int v) { return QString::number(v); });
     lay->addWidget(gCol);
 
     del_ = new QPushButton("Clip löschen");
     lay->addWidget(del_);
     lay->addStretch(1);
+
+    for (QGroupBox* g : body_->findChildren<QGroupBox*>()) g->layout()->setContentsMargins(0, 0, 0, 0);
+    // Auswahlfelder dürfen schmaler als ihr längster Eintrag werden (sonst wird die Leiste abgeschnitten)
+    for (QComboBox* c : body_->findChildren<QComboBox*>()) {
+        c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        c->setMinimumContentsLength(8);
+        c->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
 
     // Verbindungen
     auto viewSlider = [&](QSlider* s) {
@@ -322,12 +359,12 @@ void ClipPanel::setClip(Project* p, Clip* c, double clipTime)
     clipTime_ = clipTime;
     setEnabledAll(c != nullptr);
     if (!c) {
-        title_->setText("Kein Clip gewählt");
+        title_->setText("<b>Kein Clip gewählt</b>");
         keys_->clear();
         return;
     }
     const MediaItem* m = p ? p->mediaById(c->mediaId) : nullptr;
-    title_->setText(QString("Clip: %1  (%2 – %3 s)").arg(m ? m->name : "?").arg(c->start, 0, 'f', 1).arg(c->end, 0, 'f', 1));
+    title_->setText(QString("<b>%1</b><br><span style=\"color:#959ea8\">%2 – %3 s</span>").arg(m ? m->name.toHtmlEscaped() : "?").arg(c->start, 0, 'f', 1).arg(c->end, 0, 'f', 1));
     syncFromClip();
 }
 

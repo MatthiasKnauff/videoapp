@@ -32,6 +32,13 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QFrame>
+#include <QGridLayout>
+#include <QGroupBox>
+#include <QPainter>
+#include <QPainterPath>
+#include <QScreen>
+#include <QStyledItemDelegate>
 #include <cmath>
 #include <map>
 #include <QCheckBox>
@@ -46,6 +53,7 @@
 #include "exportdialog.h"
 #include "musicdialog.h"
 #include "settingsdialog.h"
+#include "theme.h"
 #include "timeline.h"
 #include "viewer.h"
 
@@ -58,6 +66,50 @@ static QString fmtTime(double s)
     double r = s - m * 60;
     return QString("%1:%2").arg(m, 2, 10, QChar('0')).arg(r, 4, 'f', 1, QChar('0'));
 }
+
+static const int kInfoRole = Qt::UserRole + 1, kProgressRole = Qt::UserRole + 2;
+
+/// Zeile der Dateiliste: Vorschaubild, Name (in der Mitte gekürzt), Angaben und Import-Fortschritt
+class MediaDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override { return QSize(100, 58); }
+    void paint(QPainter* g, const QStyleOptionViewItem& o, const QModelIndex& i) const override
+    {
+        g->save();
+        g->setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        QRectF r = QRectF(o.rect).adjusted(0, 1, 0, -1);
+        QPainterPath back;
+        back.addRoundedRect(r, 7, 7);
+        if (o.state & QStyle::State_Selected) g->fillPath(back, QColor(0x2f, 0x36, 0x3d));
+        else if (o.state & QStyle::State_MouseOver) g->fillPath(back, theme::kField);
+        QRectF th(r.left() + 6, r.top() + 6, 58, r.height() - 12);
+        QPainterPath clip;
+        clip.addRoundedRect(th, 4, 4);
+        g->fillPath(clip, theme::kBack);
+        QPixmap pm = i.data(Qt::DecorationRole).value<QIcon>().pixmap(QSize(192, 192));
+        if (!pm.isNull()) {
+            g->save();
+            g->setClipPath(clip);
+            QSizeF s = QSizeF(pm.size()).scaled(th.size(), Qt::KeepAspectRatioByExpanding);
+            g->drawPixmap(QRectF(th.center() - QPointF(s.width() / 2, s.height() / 2), s), pm, QRectF(pm.rect()));
+            g->restore();
+        }
+        QRectF t(th.right() + 9, r.top() + 8, r.right() - th.right() - 15, 18);
+        g->setPen(theme::kText);
+        g->drawText(t, Qt::AlignVCenter, o.fontMetrics.elidedText(i.data().toString(), Qt::ElideMiddle, int(t.width())));
+        t.translate(0, 20);
+        double p = i.data(kProgressRole).toDouble();
+        g->setPen(theme::kMuted);
+        QString info = p >= 0 ? QString("Vorschau … %1 %").arg(int(p * 100)) : i.data(kInfoRole).toString();
+        g->drawText(t, Qt::AlignVCenter, o.fontMetrics.elidedText(info, Qt::ElideRight, int(t.width())));
+        if (p >= 0) {
+            g->fillRect(QRectF(t.left(), r.bottom() - 5, t.width(), 2), theme::kLine);
+            g->fillRect(QRectF(t.left(), r.bottom() - 5, t.width() * p, 2), theme::kAccent);
+        }
+        g->restore();
+    }
+};
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent)
@@ -72,8 +124,8 @@ MainWindow::MainWindow(QWidget* parent)
     buildToolbar();
     applyProjectToUi();
     QSettings st;
-    if (!restoreGeometry(st.value("win/geometry").toByteArray())) resize(1500, 950);
-    restoreState(st.value("win/state").toByteArray());
+    if (!restoreGeometry(st.value("win/geometry").toByteArray())) resize(QSize(1500, 950).boundedTo(screen()->availableSize()));
+    restoreState(st.value("win/state").toByteArray(), 2);
     timer_.setTimerType(Qt::PreciseTimer);
     connect(&timer_, &QTimer::timeout, this, &MainWindow::tick);
     autosaveTimer_.setInterval(120000);
@@ -130,8 +182,8 @@ void MainWindow::buildUi()
 {
     auto* central = new QWidget;
     auto* v = new QVBoxLayout(central);
-    v->setContentsMargins(4, 4, 4, 4);
-    v->setSpacing(4);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(0);
     auto* split = new QSplitter(Qt::Vertical);
 
     // Vorschau + Transport
@@ -140,28 +192,45 @@ void MainWindow::buildUi()
     tl->setContentsMargins(0, 0, 0, 0);
     viewer_ = new Viewer;
     tl->addWidget(viewer_, 1);
-    auto* tr = new QHBoxLayout;
+    // Transport: links Zeit und Clip-Menü, Mitte Abspielen, rechts Ton und Zoom
+    auto* tr = new QGridLayout;
+    tr->setContentsMargins(12, 8, 12, 6);
+    auto* left = new QHBoxLayout;
+    timeLabel_ = new QLabel("00:00.0 / 00:00.0");
+    timeLabel_->setMinimumWidth(130);
+    timeLabel_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    left->addWidget(timeLabel_);
+    clipBtn_ = new QToolButton;
+    clipBtn_->setPopupMode(QToolButton::InstantPopup);
+    left->addWidget(clipBtn_);
+    left->addStretch(1);
     playBtn_ = new QToolButton;
-    playBtn_->setText("▶ Abspielen");
-    playBtn_->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    playBtn_->setObjectName("play");
+    playBtn_->setFixedSize(38, 38);
+    playBtn_->setIconSize(QSize(18, 18));
+    playBtn_->setToolTip("Abspielen / Pause (Leertaste)");
     playBtn_->setShortcut(Qt::Key_Space);
-    tr->addWidget(playBtn_);
-    timeLabel_ = new QLabel("00:00,0 / 00:00,0");
-    timeLabel_->setStyleSheet("font-family: monospace;");
-    tr->addWidget(timeLabel_);
+    showPlaying(false);
+    auto* right = new QHBoxLayout;
+    right->addStretch(1);
     sound_ = new QCheckBox("Ton");
     sound_->setChecked(QSettings().value("default/sound", true).toBool());
-    tr->addWidget(sound_);
-    tr->addStretch(1);
-    auto* hint = new QLabel("Ziehen im Bild = Blickrichtung · Mausrad = Sichtfeld · Klick auf die Zeitleiste = Clip setzen");
-    hint->setStyleSheet("color:#777;");
-    tr->addWidget(hint);
-    tr->addWidget(new QLabel("Zoom"));
+    right->addWidget(sound_);
+    right->addSpacing(14);
+    auto* zoomLabel = new QLabel("Zoom");
+    zoomLabel->setProperty("muted", true);
+    right->addWidget(zoomLabel);
     zoom_ = new QSlider(Qt::Horizontal);
+    zoom_->setToolTip("Zeitleiste vergrößern (Strg+Mausrad)");
     zoom_->setRange(10, 600);
     zoom_->setValue(10);
     zoom_->setFixedWidth(120);
-    tr->addWidget(zoom_);
+    right->addWidget(zoom_);
+    tr->addLayout(left, 0, 0);
+    tr->addWidget(playBtn_, 0, 1);
+    tr->addLayout(right, 0, 2);
+    tr->setColumnStretch(0, 1);
+    tr->setColumnStretch(2, 1);
     tl->addLayout(tr);
     split->addWidget(top);
 
@@ -175,39 +244,48 @@ void MainWindow::buildUi()
     // Medien links
     auto* mediaDock = new QDockWidget("Dateien", this);
     mediaDock->setObjectName("dockMedia");
-    mediaDock->setFeatures(QDockWidget::DockWidgetMovable);
+    mediaDock->setFeatures(QDockWidget::NoDockWidgetFeatures);
+    mediaDock->setTitleBarWidget(new QWidget);
     auto* mw = new QWidget;
+    mw->setMinimumWidth(272);
     auto* ml = new QVBoxLayout(mw);
-    ml->setContentsMargins(4, 4, 4, 4);
-    auto* importBtn = new QPushButton("Videos importieren …");
-    ml->addWidget(importBtn);
-    auto* drop = new QLabel("… oder Dateien hierher ziehen\n(.insv, .osv, .mp4, .mov)");
-    drop->setAlignment(Qt::AlignCenter);
-    drop->setStyleSheet("color:#888; border:1px dashed #bbb; border-radius:6px; padding:10px;");
-    ml->addWidget(drop);
-    mw->setMinimumWidth(220);
+    ml->setContentsMargins(12, 10, 12, 12);
+    ml->setSpacing(8);
+    auto* mh = new QHBoxLayout;
+    auto* mediaTitle = new QLabel("Dateien");
+    mediaTitle->setProperty("heading", true);
+    mh->addWidget(mediaTitle, 1);
+    auto* importBtn = new QPushButton("Importieren");
+    importBtn->setToolTip("Videos importieren (.insv, .osv, .mp4, .mov) – oder ins Fenster ziehen");
+    mh->addWidget(importBtn);
+    ml->addLayout(mh);
     mediaList_ = new QListWidget;
-    mediaList_->setIconSize(QSize(64, 64));
-    mediaList_->setSpacing(2);
+    mediaList_->setObjectName("media");
+    mediaList_->setItemDelegate(new MediaDelegate(mediaList_));
+    mediaList_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    mediaList_->setSpacing(1);
     mediaList_->setContextMenuPolicy(Qt::ActionsContextMenu);
     auto* actRemove = new QAction("Aus dem Projekt entfernen", mediaList_);
     mediaList_->addAction(actRemove);
     ml->addWidget(mediaList_, 1);
+    ml->addWidget(buildFilmSettings());
     mediaDock->setWidget(mw);
     addDockWidget(Qt::LeftDockWidgetArea, mediaDock);
 
     // Clip rechts
     auto* clipDock = new QDockWidget("Clip", this);
     clipDock->setObjectName("dockClip");
-    clipDock->setFeatures(QDockWidget::DockWidgetMovable);
+    clipDock->setFeatures(QDockWidget::NoDockWidgetFeatures);
+    clipDock->setTitleBarWidget(new QWidget);
     clipPanel_ = new ClipPanel;
     clipPanel_->setMinimumWidth(320);
     clipDock->setWidget(clipPanel_);
     addDockWidget(Qt::RightDockWidgetArea, clipDock);
-    resizeDocks({ mediaDock, clipDock }, { 230, 300 }, Qt::Horizontal);
+    resizeDocks({ mediaDock, clipDock }, { 272, 330 }, Qt::Horizontal);
 
     status_ = new QLabel("Bereit.");
     statusBar()->addWidget(status_, 1);
+    statusBar()->addPermanentWidget(new QLabel("Im Bild ziehen: Blickrichtung   ·   Mausrad: Sichtfeld   ·   Klick in die Zeitleiste: Clip setzen "));
 
     // Verbindungen
     connect(importBtn, &QPushButton::clicked, this, [this] {
@@ -301,44 +379,73 @@ void MainWindow::buildUi()
     });
 }
 
+void MainWindow::showPlaying(bool on)
+{
+    playBtn_->setIcon(theme::icon(on ? theme::Glyph::Pause : theme::Glyph::Play, theme::kBack));
+}
+
 void MainWindow::buildToolbar()
 {
     auto* tb = addToolBar("Haupt");
     tb->setObjectName("tbMain");
     tb->setMovable(false);
-    tb->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    auto* actNew = tb->addAction("Neu", this, &MainWindow::newProject);
+    tb->setContextMenuPolicy(Qt::PreventContextMenu);
+
+    auto* projectBtn = new QToolButton;
+    projectBtn->setText("Projekt");
+    projectBtn->setPopupMode(QToolButton::InstantPopup);
+    auto* menu = new QMenu(projectBtn);
+    auto* actNew = menu->addAction("Neu", this, &MainWindow::newProject);
     actNew->setShortcut(QKeySequence::New);
-    auto* actOpen = tb->addAction("Öffnen", this, [this] {
+    auto* actOpen = menu->addAction("Öffnen …", this, [this] {
         if (!maybeSave()) return;
         QSettings st;
         QString f = QFileDialog::getOpenFileName(this, "Projekt öffnen", st.value("project/dir").toString(), "Video-App-Projekt (*.vaprojekt)");
         if (!f.isEmpty()) openProject(f);
     });
     actOpen->setShortcut(QKeySequence::Open);
-    auto* recentBtn = new QToolButton;
-    recentBtn->setText("Zuletzt");
-    recentBtn->setPopupMode(QToolButton::InstantPopup);
-    recentMenu_ = new QMenu(recentBtn);
-    recentBtn->setMenu(recentMenu_);
-    tb->addWidget(recentBtn);
+    recentMenu_ = menu->addMenu("Zuletzt geöffnet");
     rebuildRecentMenu();
-    actSave_ = tb->addAction("Speichern", this, [this] { saveProject(false); });
+    actSave_ = menu->addAction("Speichern", this, [this] { saveProject(false); });
     actSave_->setShortcut(QKeySequence::Save);
-    tb->addSeparator();
-    actUndo_ = tb->addAction("↶", this, &MainWindow::undo);
+    menu->addSeparator();
+    menu->addAction("Einstellungen …", this, [this] {
+        SettingsDialog dlg(cacheDir_, this);
+        dlg.exec();
+    });
+    menu->addAction("Tastenkürzel …", this, &MainWindow::showKeys);
+    addActions({ actNew, actOpen, actSave_ }); // Tastenkürzel gelten auch bei geschlossenem Menü
+    projectBtn->setMenu(menu);
+    tb->addWidget(projectBtn);
+    actUndo_ = tb->addAction(theme::icon(theme::Glyph::Undo), "Rückgängig", this, &MainWindow::undo);
     actUndo_->setShortcut(QKeySequence::Undo);
     actUndo_->setToolTip("Rückgängig (Strg+Z)");
-    actNew->setToolTip("Neues Projekt (Strg+N)");
-    actOpen->setToolTip("Projekt öffnen (Strg+O)");
-    actSave_->setToolTip("Projekt speichern (Strg+S)");
-    actRedo_ = tb->addAction("↷", this, &MainWindow::redo);
+    actRedo_ = tb->addAction(theme::icon(theme::Glyph::Redo), "Wiederholen", this, &MainWindow::redo);
     actRedo_->setShortcut(QKeySequence::Redo);
     actRedo_->setToolTip("Wiederholen (Strg+Y)");
+    tb->setIconSize(QSize(18, 18));
     tb->addSeparator();
 
+    auto segment = [tb] {
+        auto* f = new QFrame;
+        f->setObjectName("segment");
+        auto* l = new QHBoxLayout(f);
+        l->setContentsMargins(3, 3, 3, 3);
+        l->setSpacing(2);
+        tb->addWidget(f);
+        return l;
+    };
+    auto stretch = [tb] {
+        auto* w = new QWidget;
+        w->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        tb->addWidget(w);
+    };
+
     // Klick-Länge: schnell erreichbar oben
-    tb->addWidget(new QLabel(" Klick-Länge: "));
+    auto* lenLabel = new QLabel("Klick-Länge  ");
+    lenLabel->setProperty("muted", true);
+    tb->addWidget(lenLabel);
+    auto* segLay = segment();
     lenGroup_ = new QButtonGroup(this);
     for (double v : { 2.0, 3.0, 5.0 }) {
         auto* b = new QToolButton;
@@ -346,7 +453,7 @@ void MainWindow::buildToolbar()
         b->setCheckable(true);
         b->setProperty("len", v);
         lenGroup_->addButton(b);
-        tb->addWidget(b);
+        segLay->addWidget(b);
     }
     clipLen_ = new QDoubleSpinBox;
     clipLen_->setRange(0.5, 60);
@@ -362,88 +469,27 @@ void MainWindow::buildToolbar()
         QSettings().setValue("default/clipLength", v);
         timeline_->update();
     });
-    tb->addSeparator();
+    stretch();
 
-    tb->addWidget(new QLabel(" Format: "));
-    aspect_ = new QComboBox;
-    aspect_->setToolTip("Seitenverhältnis von Vorschau und fertigem Film (Hochformat ist Standard; der Blickwinkel gilt für die lange Kante)");
-    aspect_->addItem("Hochformat 9:16", "9:16");
-    aspect_->addItem("Hochformat 4:5", "4:5");
-    aspect_->addItem("Quadrat 1:1", "1:1");
-    aspect_->addItem("Querformat 16:9", "16:9");
-    aspect_->addItem("Kino 2,35:1", "2.35:1");
-    tb->addWidget(aspect_);
-    connect(aspect_, &QComboBox::currentIndexChanged, this, [this] {
-        project_.exportSettings.aspect = aspect_->currentData().toString();
-        QSettings().setValue("default/aspect", project_.exportSettings.aspect);
-        viewer_->setAspect(aspectRatio());
-        projectChanged(true);
-    });
-    tb->addWidget(new QLabel(" Stabilisierung: "));
-    stab_ = new QComboBox;
-    stab_->setToolTip("Stabilisierung aus den Lagedaten der Kamera (Projektstandard; je Clip änderbar).\n"
-                      "Horizont gerade, Richtung folgt: wie FlowState – Horizont bleibt waagerecht, der Blick folgt sanft der Bewegungsrichtung.\n"
-                      "Richtung fest: Blick bleibt auf eine Himmelsrichtung fixiert (Hyperlapse).\n"
-                      "Nur Horizont: nur Rollen/Neigen ausgleichen.");
-    stab_->addItem("Horizont gerade, Richtung folgt", stabModeName(StabMode::HorizonFollow));
-    stab_->addItem("Richtung fest", stabModeName(StabMode::DirectionLock));
-    stab_->addItem("Nur Horizont", stabModeName(StabMode::HorizonOnly));
-    stab_->addItem("Aus", stabModeName(StabMode::Off));
-    tb->addWidget(stab_);
-    connect(stab_, &QComboBox::currentIndexChanged, this, [this] {
-        project_.stabDefault = stabModeFromName(stab_->currentData().toString());
-        projectChanged(true);
-    });
-    stabSmooth_ = new QDoubleSpinBox;
-    stabSmooth_->setRange(0.2, 8.0);
-    stabSmooth_->setSingleStep(0.2);
-    stabSmooth_->setDecimals(1);
-    stabSmooth_->setSuffix(" s");
-    stabSmooth_->setToolTip("Glättung der Blickrichtung: größer = ruhiger, reagiert langsamer auf Kurven");
-    tb->addWidget(stabSmooth_);
-    connect(stabSmooth_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
-        project_.stabSmooth = v;
-        projectChanged(true);
-    });
-    tb->addWidget(new QLabel(" Übergang: "));
-    transition_ = new QComboBox;
-    transition_->setToolTip("Standard-Übergang für neue Clips (je Clip in den Clip-Einstellungen änderbar)");
-    const char* names[] = { "keiner", "ueberblenden", "schwarz", "weiss", "wischen-rechts", "zoom", "kreis", "schwenk" };
-    const char* labels[] = { "Keiner", "Überblenden", "Über Schwarz", "Über Weiß", "Wischen", "Zoom", "Kreis", "Schwenk" };
-    for (int i = 0; i < 8; ++i) transition_->addItem(labels[i], names[i]);
-    tb->addWidget(transition_);
-    connect(transition_, &QComboBox::currentIndexChanged, this, [this] {
-        project_.transitionDefault.type = transition_->currentData().toString();
-        projectChanged(true);
-    });
-    tb->addSeparator();
-
+    // Umschalter Clip-/Film-Ansicht
     auto* viewGroup = new QActionGroup(this);
-    auto* clipBtn = new QToolButton;
-    clipBtn->setText("Clip");
-    clipBtn->setToolTip("Clip setzen, teilen, verschieben, löschen; Auto-Schnitt");
-    clipBtn->setPopupMode(QToolButton::InstantPopup);
-    auto* clipMenu = new QMenu(clipBtn);
-    clipMenu->addAction("Clip am Abspielkopf setzen (C)", this, [this] { if (mode_ == Mode::Clip && !mediaId_.isEmpty()) clickCut(time_); });
-    clipMenu->addAction("Clip am Abspielkopf teilen (S)", this, &MainWindow::splitClip);
-    clipMenu->addAction("Clip nach vorn (Strg+←)", this, [this] { moveClip(-1); });
-    clipMenu->addAction("Clip nach hinten (Strg+→)", this, [this] { moveClip(1); });
-    clipMenu->addAction("Clip löschen (Entf)", this, [this] { if (!clipId_.isEmpty()) removeClip(clipId_); });
-    clipMenu->addSeparator();
-    clipMenu->addAction("Auto-Schnitt: Clips gleichmäßig über alle Dateien …", this, &MainWindow::autoCut);
-    clipBtn->setMenu(clipMenu);
-    tb->addWidget(clipBtn);
-    tb->addSeparator();
-    actClipView_ = tb->addAction("Clip-Ansicht", this, [this] { setMode(Mode::Clip); });
-    actFilmView_ = tb->addAction("Film-Ansicht", this, [this] { setMode(Mode::Film); });
-    actClipView_->setCheckable(true);
-    actFilmView_->setCheckable(true);
+    actClipView_ = new QAction("Clip-Ansicht", this);
+    actFilmView_ = new QAction("Film-Ansicht", this);
+    connect(actClipView_, &QAction::triggered, this, [this] { setMode(Mode::Clip); });
+    connect(actFilmView_, &QAction::triggered, this, [this] { setMode(Mode::Film); });
     actClipView_->setToolTip("Eine Datei mit ihren Clips: Klick in die Zeitleiste setzt einen Clip (Tab wechselt)");
     actFilmView_->setToolTip("Alle Clips nacheinander mit Übergängen und Musik – so wird exportiert (Tab wechselt)");
+    auto* viewLay = segment();
+    for (QAction* a : { actClipView_, actFilmView_ }) {
+        a->setCheckable(true);
+        viewGroup->addAction(a);
+        auto* b = new QToolButton;
+        b->setDefaultAction(a);
+        viewLay->addWidget(b);
+    }
     actClipView_->setChecked(true);
-    viewGroup->addAction(actClipView_);
-    viewGroup->addAction(actFilmView_);
-    tb->addSeparator();
+    stretch();
+
     auto* musicBtn = new QToolButton;
     musicBtn->setText("Musik");
     musicBtn->setToolTip("Freie Musik suchen (Openverse, Jamendo) oder eigene Datei; Beats werden erkannt");
@@ -494,24 +540,96 @@ void MainWindow::buildToolbar()
     });
     musicBtn->setMenu(musicMenu);
     tb->addWidget(musicBtn);
-    beatSnap_ = new QCheckBox("auf Beat schneiden");
+    auto* exp = new QPushButton("Exportieren");
+    exp->setProperty("primary", true);
+    exp->setShortcut(QKeySequence("Ctrl+E"));
+    exp->setToolTip("Film als MP4 exportieren – HLG/PQ/Dolby Vision/SDR, bis 4K (Strg+E)");
+    connect(exp, &QPushButton::clicked, this, &MainWindow::showExport);
+    tb->addWidget(exp);
+
+    // Clip-Menü neben der Zeitanzeige
+    clipBtn_->setText("Clip");
+    clipBtn_->setToolTip("Clip setzen, teilen, verschieben, löschen; Auto-Schnitt");
+    auto* clipMenu = new QMenu(clipBtn_);
+    clipMenu->addAction("Clip am Abspielkopf setzen (C)", this, [this] { if (mode_ == Mode::Clip && !mediaId_.isEmpty()) clickCut(time_); });
+    clipMenu->addAction("Clip am Abspielkopf teilen (S)", this, &MainWindow::splitClip);
+    clipMenu->addAction("Clip nach vorn (Strg+←)", this, [this] { moveClip(-1); });
+    clipMenu->addAction("Clip nach hinten (Strg+→)", this, [this] { moveClip(1); });
+    clipMenu->addAction("Clip löschen (Entf)", this, [this] { if (!clipId_.isEmpty()) removeClip(clipId_); });
+    clipMenu->addSeparator();
+    clipMenu->addAction("Auto-Schnitt: Clips gleichmäßig über alle Dateien …", this, &MainWindow::autoCut);
+    clipBtn_->setMenu(clipMenu);
+}
+
+QWidget* MainWindow::buildFilmSettings()
+{
+    // Vorgaben für den ganzen Film (je Clip rechts änderbar)
+    auto* box = new QGroupBox("Film");
+    auto* form = new QFormLayout(box);
+    form->setContentsMargins(0, 0, 0, 0);
+    aspect_ = new QComboBox;
+    aspect_->setToolTip("Seitenverhältnis von Vorschau und fertigem Film (Hochformat ist Standard; der Blickwinkel gilt für die lange Kante)");
+    aspect_->addItem("Hochformat 9:16", "9:16");
+    aspect_->addItem("Hochformat 4:5", "4:5");
+    aspect_->addItem("Quadrat 1:1", "1:1");
+    aspect_->addItem("Querformat 16:9", "16:9");
+    aspect_->addItem("Kino 2,35:1", "2.35:1");
+    form->addRow("Format", aspect_);
+    connect(aspect_, &QComboBox::currentIndexChanged, this, [this] {
+        project_.exportSettings.aspect = aspect_->currentData().toString();
+        QSettings().setValue("default/aspect", project_.exportSettings.aspect);
+        viewer_->setAspect(aspectRatio());
+        projectChanged(true);
+    });
+    stab_ = new QComboBox;
+    stab_->setToolTip("Stabilisierung aus den Lagedaten der Kamera (Projektstandard; je Clip änderbar).\n"
+                      "Horizont gerade, Richtung folgt: wie FlowState – Horizont bleibt waagerecht, der Blick folgt sanft der Bewegungsrichtung.\n"
+                      "Richtung fest: Blick bleibt auf eine Himmelsrichtung fixiert (Hyperlapse).\n"
+                      "Nur Horizont: nur Rollen/Neigen ausgleichen.");
+    stab_->addItem("Horizont gerade, Richtung folgt", stabModeName(StabMode::HorizonFollow));
+    stab_->addItem("Richtung fest", stabModeName(StabMode::DirectionLock));
+    stab_->addItem("Nur Horizont", stabModeName(StabMode::HorizonOnly));
+    stab_->addItem("Aus", stabModeName(StabMode::Off));
+    form->addRow(new QLabel("Stabilisierung"));
+    form->addRow(stab_);
+    connect(stab_, &QComboBox::currentIndexChanged, this, [this] {
+        project_.stabDefault = stabModeFromName(stab_->currentData().toString());
+        projectChanged(true);
+    });
+    stabSmooth_ = new QDoubleSpinBox;
+    stabSmooth_->setRange(0.2, 8.0);
+    stabSmooth_->setSingleStep(0.2);
+    stabSmooth_->setDecimals(1);
+    stabSmooth_->setSuffix(" s");
+    stabSmooth_->setToolTip("Glättung der Blickrichtung: größer = ruhiger, reagiert langsamer auf Kurven");
+    form->addRow("Glättung", stabSmooth_);
+    connect(stabSmooth_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        project_.stabSmooth = v;
+        projectChanged(true);
+    });
+    transition_ = new QComboBox;
+    transition_->setToolTip("Standard-Übergang für neue Clips (je Clip in den Clip-Einstellungen änderbar)");
+    const char* names[] = { "keiner", "ueberblenden", "schwarz", "weiss", "wischen-rechts", "zoom", "kreis", "schwenk" };
+    const char* labels[] = { "Keiner", "Überblenden", "Über Schwarz", "Über Weiß", "Wischen", "Zoom", "Kreis", "Schwenk" };
+    for (int i = 0; i < 8; ++i) transition_->addItem(labels[i], names[i]);
+    form->addRow("Übergang", transition_);
+    connect(transition_, &QComboBox::currentIndexChanged, this, [this] {
+        project_.transitionDefault.type = transition_->currentData().toString();
+        projectChanged(true);
+    });
+    beatSnap_ = new QCheckBox("Auf Beat schneiden");
     beatSnap_->setToolTip("Clipgrenzen auf die Beats der Musik rasten (Cliplänge auf ganze Beats)");
-    tb->addWidget(beatSnap_);
+    form->addRow(beatSnap_);
     connect(beatSnap_, &QCheckBox::toggled, this, [this](bool on) {
         project_.beatSnap = on;
         projectChanged(true);
     });
-    auto* spacer = new QWidget;
-    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    tb->addWidget(spacer);
-    tb->addAction("Tasten", this, &MainWindow::showKeys);
-    tb->addAction("Einstellungen …", this, [this] {
-        SettingsDialog dlg(cacheDir_, this);
-        dlg.exec();
-    });
-    auto* exp = tb->addAction("Exportieren …", this, &MainWindow::showExport);
-    exp->setShortcut(QKeySequence("Ctrl+E"));
-    exp->setToolTip("Film als MP4 exportieren – HLG/PQ/Dolby Vision/SDR, bis 4K (Strg+E)");
+    for (QComboBox* c : { aspect_, stab_, transition_ }) {
+        c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        c->setMinimumContentsLength(8);
+        c->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+    return box;
 }
 
 double MainWindow::aspectRatio() const
@@ -555,10 +673,12 @@ void MainWindow::refreshMediaList()
     for (int i = 0; i < mediaList_->count(); ++i) icons[mediaList_->item(i)->data(Qt::UserRole).toString()] = mediaList_->item(i)->icon();
     mediaList_->clear();
     for (const MediaItem& m : project_.media) {
-        QString info = QString("%1\n%2 · %3 s · %4").arg(m.name).arg(m.model.isEmpty() ? m.source : m.model).arg(m.duration, 0, 'f', 1).arg(m.kind == MediaKind::DualFisheye ? "360°" : m.kind == MediaKind::Equirect ? "Rundum" : "flach");
-        if (importProgress_.contains(m.id)) info += QString("\nVorschau … %1 %").arg(int(importProgress_[m.id] * 100));
-        else if (m.proxyPath.isEmpty()) info += "\n(keine Vorschau-Datei)";
-        auto* it = new QListWidgetItem(info);
+        QString info = QString("%1 · %2 s · %3").arg(m.model.isEmpty() ? m.source : m.model).arg(m.duration, 0, 'f', 1).arg(m.kind == MediaKind::DualFisheye ? "360°" : m.kind == MediaKind::Equirect ? "Rundum" : "flach");
+        bool importing = importProgress_.contains(m.id);
+        if (!importing && m.proxyPath.isEmpty()) info = "Keine Vorschau-Datei";
+        auto* it = new QListWidgetItem(m.name);
+        it->setData(kInfoRole, info);
+        it->setData(kProgressRole, importing ? importProgress_[m.id] : -1.0);
         it->setData(Qt::UserRole, m.id);
         it->setToolTip(m.path + "\n" + m.rigNote);
         if (icons.contains(m.id)) it->setIcon(icons[m.id]);
@@ -759,7 +879,7 @@ void MainWindow::play(bool on)
 {
     if (on == playing_) return;
     playing_ = on;
-    playBtn_->setText(on ? "⏸ Pause" : "▶ Abspielen");
+    showPlaying(on);
     if (on) {
         if (mode_ == Mode::Film && time_ >= project_.filmDuration() - 0.05) time_ = 0;
         playStartMs_ = QDateTime::currentMSecsSinceEpoch();
@@ -770,7 +890,7 @@ void MainWindow::play(bool on)
                 QByteArray key = lastSnapshot_;
                 if (key != filmMixKey_ || filmMix_.samples.empty()) {
                     playing_ = false;
-                    playBtn_->setText("▶ Abspielen");
+                    showPlaying(false);
                     status_->setText("Ton wird gemischt …");
                     Project copy = project_;
                     auto* watcher = new QFutureWatcher<media::AudioBuffer>(this);
@@ -1531,7 +1651,7 @@ void MainWindow::closeEvent(QCloseEvent* e)
     importer_->cancel();
     QSettings st;
     st.setValue("win/geometry", saveGeometry());
-    st.setValue("win/state", saveState());
+    st.setValue("win/state", saveState(2));
     e->accept();
 }
 

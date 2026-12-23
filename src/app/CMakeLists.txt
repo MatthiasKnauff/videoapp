@@ -1,6 +1,7 @@
 qt_add_executable(videoapp WIN32
     main.cpp
     mainwindow.cpp mainwindow.h
+    theme.cpp theme.h
     viewer.cpp viewer.h
     timeline.cpp timeline.h
     clippanel.cpp clippanel.h

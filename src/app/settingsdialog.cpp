@@ -58,7 +58,7 @@ SettingsDialog::SettingsDialog(const QString& cacheDir, QWidget* parent)
     auto* note = new QLabel("Vorschau-Dateien werden beim nächsten Öffnen einer Datei automatisch neu erzeugt. "
                             "Neue Einstellungen für Vorschau-Größe und Hardware-Decodierung gelten für neu importierte Dateien.");
     note->setWordWrap(true);
-    note->setStyleSheet("color:#666;");
+    note->setProperty("muted", true);
     lay->addWidget(note);
     auto* buttons = new QHBoxLayout;
     buttons->addStretch(1);

@@ -5,6 +5,7 @@
 #include <QWheelEvent>
 #include <cmath>
 #include "settingsdialog.h"
+#include "theme.h"
 #include "core/geom.h"
 
 namespace va::app {
@@ -240,9 +241,22 @@ void Viewer::paintGL()
 {
     glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
     glViewport(0, 0, int(width() * devicePixelRatioF()), int(height() * devicePixelRatioF()));
-    glClearColor(0.11f, 0.11f, 0.12f, 1.f);
+    glClearColor(theme::kBack.redF(), theme::kBack.greenF(), theme::kBack.blueF(), 1.f);
     glClear(GL_COLOR_BUFFER_BIT);
-    if (!comp_ || !ready_ || !project_ || mode_ == Mode::Empty) return;
+    if (mode_ == Mode::Empty) {
+        QPainter p(this);
+        p.setPen(theme::kText);
+        QFont f = font();
+        f.setPointSizeF(f.pointSizeF() * 1.5);
+        p.setFont(f);
+        p.drawText(rect().adjusted(0, -28, 0, -28), Qt::AlignCenter, "Videos hierher ziehen");
+        p.setPen(theme::kMuted);
+        p.setFont(font());
+        p.drawText(rect().adjusted(0, 28, 0, 28), Qt::AlignCenter, "Insta360 (.insv), DJI (.osv), iPhone und andere (.mp4, .mov)");
+        return;
+    }
+    glDisable(GL_BLEND); // QPainter (Leerzustand) lässt Mischen eingeschaltet
+    if (!comp_ || !ready_ || !project_) return;
     std::string err;
     bool ok = false;
     switch (mode_) {
