@@ -1316,20 +1316,22 @@ void MainWindow::autoCut()
     double total = 0;
     for (const MediaItem& m : project_.media) total += m.duration;
     if (total <= 0) return;
-    double clipLen = len->value();
-    if (project_.beatSnap && project_.music && project_.music->bpm > 0) clipLen = snapLengthToBeats(clipLen, 60.0 / project_.music->bpm);
-    int n = std::max(1, int(std::lround(target->value() / clipLen)));
+    project_.clipLength = len->value();
+    {
+        QSignalBlocker b(clipLen_);
+        clipLen_->setValue(project_.clipLength);
+    }
+    int n = std::max(1, int(std::lround(target->value() / project_.clipLength)));
+    ViewState view;
+    view.fov = 110;
+    view.kind = ViewKind::Auto;
     // Clips gleichmäßig über die Gesamtdauer aller Dateien verteilen (in Dateireihenfolge)
     for (int i = 0; i < n; ++i) {
         double pos = (i + 0.5) / n * total;
         double acc = 0;
         for (const MediaItem& m : project_.media) {
             if (pos < acc + m.duration) {
-                Clip* c = addClick(project_, m.id, pos - acc, clipLen, m.duration);
-                if (c && c->keyframes.size() == 1) {
-                    c->keyframes[0].fov = 110;
-                    c->keyframes[0].kind = ViewKind::Auto;
-                }
+                va::clickCut(project_, m.id, pos - acc, &view);
                 break;
             }
             acc += m.duration;
