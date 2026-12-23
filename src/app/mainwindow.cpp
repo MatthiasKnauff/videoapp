@@ -809,28 +809,11 @@ void MainWindow::tick()
 
 void MainWindow::clickCut(double t)
 {
-    const MediaItem* m = project_.mediaById(mediaId_);
-    if (!m) return;
+    if (!project_.mediaById(mediaId_)) return;
     play(false);
-    double len = project_.clipLength;
-    if (project_.beatSnap && project_.music && project_.music->bpm > 0) {
-        // Clipgrenzen im Film auf Beats: die Clipdauer abzüglich der Übergangs-Überlappung ist ein Vielfaches des Beats
-        double beat = 60.0 / project_.music->bpm;
-        double ov = project_.transitionDefault.type == "keiner" ? 0 : std::min(project_.transitionDefault.duration, len / 2);
-        len = snapLengthToBeats(len - ov, beat) + ov;
-    }
-    Clip* c = addClick(project_, mediaId_, t, len, m->duration);
+    // Blick des neuen Clips = die freie Ansicht (was man sieht, bekommt man)
+    Clip* c = va::clickCut(project_, mediaId_, t, &freeView(mediaId_));
     if (!c) return;
-    // Blick: die freie Ansicht übernehmen (was man sieht, bekommt man)
-    if (c->keyframes.size() == 1) {
-        const ViewState& fv = freeView(mediaId_);
-        c->keyframes[0].yaw = fv.yaw;
-        c->keyframes[0].pitch = fv.pitch;
-        c->keyframes[0].roll = fv.roll;
-        c->keyframes[0].fov = fv.fov;
-        c->keyframes[0].kind = fv.kind;
-    }
-    c->transition = project_.transitionDefault;
     QString id = c->id;
     projectChanged(true);
     selectClip(id, false);

@@ -503,6 +503,34 @@ std::optional<Project> Project::load(const QString& file, QString* error)
     return p;
 }
 
+Clip* clickCut(Project& p, const QString& mediaId, double time, const ViewState* view)
+{
+    const MediaItem* m = p.mediaById(mediaId);
+    if (!m) return nullptr;
+    double len = p.clipLength;
+    if (p.beatSnap && p.music && p.music->bpm > 0) {
+        // Clipgrenzen im Film auf Beats: Clipdauer abzüglich der Übergangs-Überlappung ist ein Vielfaches des Beats
+        double beat = 60.0 / p.music->bpm;
+        double ov = p.transitionDefault.type == "keiner" ? 0 : std::min(p.transitionDefault.duration, len / 2);
+        len = snapLengthToBeats(len - ov, beat) + ov;
+    }
+    size_t before = p.clips.size();
+    Clip* c = addClick(p, mediaId, time, len, m->duration);
+    if (!c) return nullptr;
+    bool fresh = p.clips.size() > before;
+    if (fresh) {
+        if (view) {
+            c->keyframes[0].yaw = view->yaw;
+            c->keyframes[0].pitch = view->pitch;
+            c->keyframes[0].roll = view->roll;
+            c->keyframes[0].fov = view->fov;
+            c->keyframes[0].kind = view->kind;
+        }
+        c->transition = p.transitionDefault;
+    }
+    return c;
+}
+
 double snapLengthToBeats(double length, double beatInterval)
 {
     if (beatInterval <= 0) return length;

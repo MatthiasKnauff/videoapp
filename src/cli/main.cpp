@@ -173,12 +173,14 @@ static int cmdSchnell(const QStringList& args, QCommandLineParser& p)
     proj.exportSettings.longEdge = p.value("breite").toInt() > 0 ? p.value("breite").toInt() : 1920;
     proj.exportSettings.aspect = p.value("seite").isEmpty() ? "16:9" : p.value("seite");
     proj.transitionDefault.type = p.value("uebergang").isEmpty() ? "ueberblenden" : p.value("uebergang");
+    ViewState view;
+    view.yaw = p.value("yaw").toDouble();
+    view.pitch = p.value("pitch").toDouble();
+    view.fov = p.value("fov").toDouble() > 0 ? p.value("fov").toDouble() : 90;
+    view.kind = p.value("art").isEmpty() ? ViewKind::Flat : viewKindFromName(p.value("art"));
     for (const QString& s : p.value("klicks").split(',', Qt::SkipEmptyParts)) {
-        Clip* c = addClick(proj, m.id, s.toDouble(), proj.clipLength, m.duration);
+        Clip* c = clickCut(proj, m.id, s.toDouble(), &view);
         if (c) {
-            c->keyframes[0].yaw = p.value("yaw").toDouble();
-            c->keyframes[0].pitch = p.value("pitch").toDouble();
-            c->keyframes[0].fov = p.value("fov").toDouble() > 0 ? p.value("fov").toDouble() : 90;
             c->color.denoise = p.value("entrauschen").toDouble();
             c->color.sharpness = p.value("schaerfe").toDouble();
             if (p.isSet("ohne-ton")) c->gain = 0;

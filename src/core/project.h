@@ -166,6 +166,9 @@ struct Project {
 Clip* addClick(Project& p, const QString& mediaId, double time, double length, double mediaDuration);
 /// Clip-Grenzen auf Beats runden: Länge auf ganze Beat-Abstände, Klickmitte bleibt.
 double snapLengthToBeats(double length, double beatInterval);
+/// Klick-Schnitt mit den Projekteinstellungen: Standardlänge (bei Musik auf Beats gerastet, Übergangs-Überlappung
+/// berücksichtigt), Blick des neuen Clips = view (falls angegeben), Standard-Übergang. Liefert den Clip (ggf. zusammengeführt).
+Clip* clickCut(Project& p, const QString& mediaId, double time, const ViewState* view = nullptr);
 
 QString stabModeName(StabMode m);
 StabMode stabModeFromName(const QString& s);
