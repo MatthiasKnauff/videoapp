@@ -229,6 +229,59 @@ MediaItem MediaItem::fromJson(const QJsonObject& o)
     return m;
 }
 
+double Clip::speedAtSrc(double srcRel) const
+{
+    if (speedRamp.empty()) return std::max(0.01, std::abs(speed));
+    if (srcRel <= speedRamp.front().first) return std::max(0.01, speedRamp.front().second);
+    if (srcRel >= speedRamp.back().first) return std::max(0.01, speedRamp.back().second);
+    for (size_t i = 1; i < speedRamp.size(); ++i) {
+        if (srcRel <= speedRamp[i].first) {
+            double a = speedRamp[i - 1].first, b = speedRamp[i].first;
+            double f = b > a ? (srcRel - a) / (b - a) : 1.0;
+            return std::max(0.01, speedRamp[i - 1].second + (speedRamp[i].second - speedRamp[i - 1].second) * f);
+        }
+    }
+    return std::max(0.01, speedRamp.back().second);
+}
+
+double Clip::outAtSrc(double srcRel) const
+{
+    if (speedRamp.empty()) return srcRel / std::max(0.01, std::abs(speed));
+    // Ausgabezeit = ∫ dt / Tempo(t) (Trapezregel in 2-ms-Schritten)
+    const double h = 0.002;
+    double t = 0, acc = 0;
+    srcRel = std::clamp(srcRel, 0.0, length());
+    while (t + h <= srcRel) {
+        acc += 0.5 * h * (1.0 / speedAtSrc(t) + 1.0 / speedAtSrc(t + h));
+        t += h;
+    }
+    if (srcRel > t) acc += (srcRel - t) / speedAtSrc(t);
+    return acc;
+}
+
+double Clip::outLength() const
+{
+    return outAtSrc(length());
+}
+
+double Clip::srcAtOut(double outT) const
+{
+    if (speedRamp.empty()) {
+        double local = std::clamp(outT * std::max(0.01, std::abs(speed)), 0.0, length());
+        return speed >= 0 ? local : length() - local;
+    }
+    const double h = 0.002;
+    double t = 0, acc = 0;
+    double len = length();
+    while (t + h <= len) {
+        double step = 0.5 * h * (1.0 / speedAtSrc(t) + 1.0 / speedAtSrc(t + h));
+        if (acc + step >= outT) return t + h * std::clamp((outT - acc) / std::max(1e-9, step), 0.0, 1.0);
+        acc += step;
+        t += h;
+    }
+    return len;
+}
+
 QJsonObject Clip::toJson() const
 {
     QJsonObject o;
@@ -241,6 +294,11 @@ QJsonObject Clip::toJson() const
         kf.push_back(QJsonObject { { "t", k.t }, { "yaw", k.yaw }, { "pitch", k.pitch }, { "roll", k.roll }, { "fov", k.fov }, { "kind", viewKindName(k.kind) }, { "easing", k.easing } });
     o["keyframes"] = kf;
     o["speed"] = speed;
+    {
+        QJsonArray ramp;
+        for (const auto& [t, sp] : speedRamp) ramp.push_back(QJsonObject { { "t", t }, { "speed", sp } });
+        o["speedRamp"] = ramp;
+    }
     o["mirror"] = mirror;
     o["color"] = QJsonObject { { "brightness", color.brightness }, { "contrast", color.contrast }, { "saturation", color.saturation }, { "sharpness", color.sharpness }, { "exposure", color.exposure } };
     o["stab"] = stabModeName(stab);
@@ -272,6 +330,7 @@ Clip Clip::fromJson(const QJsonObject& o)
     }
     if (c.keyframes.empty()) c.keyframes.push_back(Keyframe {});
     c.speed = o["speed"].toDouble(1.0);
+    for (const QJsonValue& v : o["speedRamp"].toArray()) c.speedRamp.emplace_back(v.toObject()["t"].toDouble(), v.toObject()["speed"].toDouble(1.0));
     c.mirror = o["mirror"].toBool(false);
     QJsonObject col = o["color"].toObject();
     c.color.brightness = col["brightness"].toDouble(0);

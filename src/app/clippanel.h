@@ -52,6 +52,10 @@ private:
     QPushButton *addKey_ = nullptr, *delKey_ = nullptr;
     QComboBox* easing_ = nullptr;
     QComboBox* speed_ = nullptr;
+    QListWidget* rampList_ = nullptr;
+    QDoubleSpinBox* rampSpeed_ = nullptr;
+    QPushButton *rampAdd_ = nullptr, *rampDel_ = nullptr, *rampClear_ = nullptr;
+    void refreshRamp();
     QCheckBox* mirror_ = nullptr;
     QComboBox* stab_ = nullptr;
     QComboBox* transition_ = nullptr;

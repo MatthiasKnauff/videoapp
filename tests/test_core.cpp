@@ -319,6 +319,23 @@ private slots:
         }
         QVERIFY2(hit >= int(r.beats.size()) * 9 / 10, qPrintable(QString("%1 von %2").arg(hit).arg(r.beats.size())));
     }
+
+    void speedRamp()
+    {
+        Clip c;
+        c.start = 10;
+        c.end = 14;
+        QCOMPARE(c.outLength(), 4.0);
+        c.speed = 2.0;
+        QCOMPARE(c.outLength(), 2.0);
+        QVERIFY(std::abs(c.srcAtOut(0.5) - 1.0) < 1e-9);
+        c.speedRamp = { { 0.0, 1.0 }, { 4.0, 4.0 } }; // 1× → 4× linear
+        double expect = std::log(4.0) / 0.75;
+        QVERIFY2(std::abs(c.outLength() - expect) < 0.003, qPrintable(QString::number(c.outLength())));
+        double o = c.outAtSrc(2.0);
+        QVERIFY2(std::abs(c.srcAtOut(o) - 2.0) < 0.003, qPrintable(QString::number(c.srcAtOut(o))));
+        QVERIFY(std::abs(c.speedAtSrc(2.0) - 2.5) < 1e-9);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestCore)

@@ -346,9 +346,7 @@ bool Compositor::renderInto(Target& t, const Clip& clip, double clipTime, std::s
         if (error) *error = error_;
         return false;
     }
-    double srcLen = clip.length();
-    double local = std::clamp(clipTime * std::abs(clip.speed), 0.0, srcLen);
-    double srcTime = clip.speed >= 0 ? clip.start + local : clip.end - local;
+    double srcTime = clip.start + clip.srcAtOut(clipTime);
     ViewState view = clip.viewAtClipTime(clipTime);
     StabMode mode = clip.stabDefault && project_ ? project_->stabDefault : clip.stab;
     double smooth = project_ ? project_->stabSmooth : 1.0;

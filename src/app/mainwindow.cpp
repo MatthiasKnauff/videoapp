@@ -252,7 +252,7 @@ void MainWindow::buildUi()
             inClip = c != nullptr;
         }
         if (inClip) {
-            double ct = mode_ == Mode::Film ? time_ - project_.clipFilmStart(size_t(currentClipIndex())) : (time_ - c->start) / std::max(0.01, std::abs(c->speed));
+            double ct = mode_ == Mode::Film ? time_ - project_.clipFilmStart(size_t(currentClipIndex())) : c->outAtSrc(time_ - c->start);
             ViewState v = c->viewAtClipTime(ct);
             // Keyframe an dieser Zeit anpassen bzw. anlegen
             Keyframe* k = nullptr;
@@ -289,7 +289,7 @@ void MainWindow::buildUi()
             inClip = c != nullptr;
         }
         if (inClip) {
-            double ct = mode_ == Mode::Film ? time_ - project_.clipFilmStart(size_t(currentClipIndex())) : (time_ - c->start) / std::max(0.01, std::abs(c->speed));
+            double ct = mode_ == Mode::Film ? time_ - project_.clipFilmStart(size_t(currentClipIndex())) : c->outAtSrc(time_ - c->start);
             Keyframe* k = nullptr;
             for (Keyframe& e : c->keyframes)
                 if (std::abs(e.t - ct) < 0.05) k = &e;
@@ -312,7 +312,7 @@ void MainWindow::buildUi()
         if (!c) return;
         play(false);
         if (mode_ == Mode::Film) seek(project_.clipFilmStart(size_t(currentClipIndex())) + t);
-        else seek(c->start + t * std::abs(c->speed));
+        else seek(c->start + c->srcAtOut(t));
     });
 }
 
@@ -535,7 +535,7 @@ void MainWindow::selectClip(const QString& id, bool seekToClip)
         if (mode_ == Mode::Clip) time_ = c->start;
         else time_ = project_.clipFilmStart(size_t(currentClipIndex()));
     }
-    double ct = mode_ == Mode::Clip ? std::clamp((time_ - c->start) / std::max(0.01, std::abs(c->speed)), 0.0, c->outLength()) : std::clamp(time_ - project_.clipFilmStart(size_t(currentClipIndex())), 0.0, c->outLength());
+    double ct = mode_ == Mode::Clip ? std::clamp(c->outAtSrc(time_ - c->start), 0.0, c->outLength()) : std::clamp(time_ - project_.clipFilmStart(size_t(currentClipIndex())), 0.0, c->outLength());
     clipPanel_->setClip(&project_, c, ct);
     render();
     updateTimeLabel();
@@ -605,7 +605,7 @@ void MainWindow::seek(double t)
         const MediaItem* m = project_.mediaById(mediaId_);
         if (m) time_ = std::min(time_, m->duration);
         if (Clip* c = currentClip())
-            if (time_ >= c->start && time_ <= c->end) clipPanel_->setClipTime((time_ - c->start) / std::max(0.01, std::abs(c->speed)));
+            if (time_ >= c->start && time_ <= c->end) clipPanel_->setClipTime(c->outAtSrc(time_ - c->start));
     }
     timeline_->setTime(time_);
     render();
@@ -623,7 +623,7 @@ void MainWindow::render()
         } else {
             Clip* c = currentClip();
             if (c && c->mediaId == mediaId_ && time_ >= c->start && time_ <= c->end) {
-                viewer_->showClip(currentClipIndex(), (time_ - c->start) / std::max(0.01, std::abs(c->speed)));
+                viewer_->showClip(currentClipIndex(), c->outAtSrc(time_ - c->start));
             } else {
                 viewer_->showMedia(mediaId_, time_, freeView(mediaId_), project_.stabDefault != StabMode::Off);
             }

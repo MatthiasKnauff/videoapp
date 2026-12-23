@@ -114,6 +114,26 @@ void ClipPanel::build()
     for (double v : { 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 8.0 }) speed_->addItem(QString("%1×").arg(v), v);
     speed_->addItem("Rückwärts 1×", -1.0);
     fp->addRow("Tempo", speed_);
+    // Tempo-Rampe: Stützstellen in der Quellzeit, dazwischen gleitend
+    rampList_ = new QListWidget;
+    rampList_->setMaximumHeight(70);
+    fp->addRow("Tempo-Rampe", rampList_);
+    auto* rrow = new QWidget;
+    auto* rh = new QHBoxLayout(rrow);
+    rh->setContentsMargins(0, 0, 0, 0);
+    rampSpeed_ = new QDoubleSpinBox;
+    rampSpeed_->setRange(0.1, 16.0);
+    rampSpeed_->setSingleStep(0.25);
+    rampSpeed_->setValue(1.0);
+    rampSpeed_->setSuffix("×");
+    rampAdd_ = new QPushButton("hier setzen");
+    rampDel_ = new QPushButton("entfernen");
+    rampClear_ = new QPushButton("Rampe aus");
+    rh->addWidget(rampSpeed_);
+    rh->addWidget(rampAdd_);
+    rh->addWidget(rampDel_);
+    rh->addWidget(rampClear_);
+    fp->addRow("", rrow);
     mirror_ = new QCheckBox("Spiegeln");
     fp->addRow("", mirror_);
     stab_ = new QComboBox;
@@ -213,6 +233,32 @@ void ClipPanel::build()
     connect(speed_, &QComboBox::currentIndexChanged, this, [this] {
         if (syncing_ || !clip_) return;
         clip_->speed = speed_->currentData().toDouble();
+        emit changed(true);
+    });
+    connect(rampAdd_, &QPushButton::clicked, this, [this] {
+        if (!clip_) return;
+        double srcRel = clip_->srcAtOut(clipTime_);
+        auto& r = clip_->speedRamp;
+        auto it = std::find_if(r.begin(), r.end(), [&](const auto& e) { return std::abs(e.first - srcRel) < 0.05; });
+        if (it != r.end()) it->second = rampSpeed_->value();
+        else r.emplace_back(srcRel, rampSpeed_->value());
+        std::sort(r.begin(), r.end());
+        for (Keyframe& k : clip_->keyframes) k.t = std::min(k.t, clip_->outLength());
+        refreshRamp();
+        emit changed(true);
+    });
+    connect(rampDel_, &QPushButton::clicked, this, [this] {
+        if (!clip_) return;
+        int row = rampList_->currentRow();
+        if (row < 0 || row >= int(clip_->speedRamp.size())) return;
+        clip_->speedRamp.erase(clip_->speedRamp.begin() + row);
+        refreshRamp();
+        emit changed(true);
+    });
+    connect(rampClear_, &QPushButton::clicked, this, [this] {
+        if (!clip_ || clip_->speedRamp.empty()) return;
+        clip_->speedRamp.clear();
+        refreshRamp();
         emit changed(true);
     });
     connect(mirror_, &QCheckBox::toggled, this, [this](bool on) {
@@ -319,6 +365,7 @@ void ClipPanel::syncFromClip()
         si = speed_->count() - 1;
     }
     speed_->setCurrentIndex(si);
+    refreshRamp();
     mirror_->setChecked(clip_->mirror);
     stab_->setCurrentIndex(clip_->stabDefault ? 0 : std::max(0, stab_->findData(stabModeName(clip_->stab))));
     transition_->setCurrentIndex(std::max(0, transition_->findData(clip_->transition.type)));
@@ -330,6 +377,14 @@ void ClipPanel::syncFromClip()
     gain_->setValue(int(std::lround(clip_->gain * 100)));
     syncing_ = false;
     setClipTime(clipTime_);
+}
+
+void ClipPanel::refreshRamp()
+{
+    rampList_->clear();
+    if (!clip_) return;
+    for (const auto& [t, sp] : clip_->speedRamp) rampList_->addItem(QString("bei %1 s: %2×").arg(t, 0, 'f', 1).arg(sp, 0, 'f', 2));
+    speed_->setEnabled(clip_->speedRamp.empty());
 }
 
 void ClipPanel::refreshKeyframes()

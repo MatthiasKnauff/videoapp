@@ -47,18 +47,33 @@ std::pair<int, int> outputSize(const ExportSettings& s)
     return { w, h };
 }
 
-static void addStretched(std::vector<float>& dst, size_t dstFrames, double filmStart, const media::AudioBuffer& src, double speed, double gain, int rate, int ch, double rampIn, double rampOut, double outLen)
+static void addStretched(std::vector<float>& dst, size_t dstFrames, double filmStart, const media::AudioBuffer& src, const Clip* clip, double speed, double gain, int rate, int ch, double rampIn, double rampOut, double outLen)
 {
-    // Quelle mit Tempo |speed| (Rückwärts: umgekehrt) an Filmposition einmischen
+    // Quelle mit Tempo |speed| bzw. Tempo-Rampe des Clips (Rückwärts: umgekehrt) an Filmposition einmischen
     size_t n = size_t(std::max(0.0, outLen) * rate);
     size_t start = size_t(std::max(0.0, filmStart) * rate);
     size_t srcFrames = src.frames();
-    bool rev = speed < 0;
+    bool rev = speed < 0 && (!clip || clip->speedRamp.empty());
     double sp = std::max(0.01, std::abs(speed));
+    bool ramp = clip && !clip->speedRamp.empty();
+    // Rampe: Quellposition je 1 ms Ausgabezeit vorberechnen (dazwischen linear)
+    std::vector<double> map;
+    if (ramp) {
+        size_t m = size_t(outLen * 1000) + 2;
+        map.resize(m);
+        for (size_t k = 0; k < m; ++k) map[k] = clip->srcAtOut(k / 1000.0) * rate;
+    }
     for (size_t i = 0; i < n; ++i) {
         size_t o = start + i;
         if (o >= dstFrames) break;
-        double pos = i * sp;
+        double pos;
+        if (ramp) {
+            double ms = double(i) * 1000.0 / rate;
+            size_t k = std::min(map.size() - 2, size_t(ms));
+            pos = map[k] + (map[k + 1] - map[k]) * (ms - double(k));
+        } else {
+            pos = i * sp;
+        }
         if (rev) pos = double(srcFrames) - 1 - pos;
         if (pos < 0 || pos + 1 >= double(srcFrames)) continue;
         size_t p0 = size_t(pos);
@@ -96,12 +111,12 @@ media::AudioBuffer mixFilmAudio(const Project& p, int rate, double* durationOut,
         double rampIn = 0, rampOut = 0;
         if (i > 0 && p.clips[i - 1].transition.type != "keiner") rampIn = std::min(p.clips[i - 1].transition.duration, std::min(p.clips[i - 1].outLength(), outLen) / 2);
         if (i + 1 < p.clips.size() && c.transition.type != "keiner") rampOut = std::min(c.transition.duration, std::min(outLen, p.clips[i + 1].outLength()) / 2);
-        addStretched(out.samples, frames, filmStart, src, c.speed, c.gain, rate, 2, rampIn, rampOut, outLen);
+        addStretched(out.samples, frames, filmStart, src, &c, c.speed, c.gain, rate, 2, rampIn, rampOut, outLen);
     }
     if (p.music && !p.music->path.isEmpty() && p.music->gain > 0) {
         media::AudioBuffer mus;
         if (media::decodeAudio(p.music->path.toStdString(), -1, rate, 2, mus, p.music->offset, dur + 0.5)) {
-            addStretched(out.samples, frames, 0, mus, 1.0, p.music->gain, rate, 2, 0.0, p.music->fadeOut, dur);
+            addStretched(out.samples, frames, 0, mus, nullptr, 1.0, p.music->gain, rate, 2, 0.0, p.music->fadeOut, dur);
         }
     }
     for (auto& s : out.samples) s = std::clamp(s, -1.0f, 1.0f);

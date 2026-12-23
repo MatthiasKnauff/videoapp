@@ -86,6 +86,8 @@ struct Clip {
     double start = 0, end = 0;      // Quellzeit (s)
     std::vector<Keyframe> keyframes { Keyframe {} };
     double speed = 1.0;             // Wiedergabetempo (0.25 … 8), negativ = rückwärts
+    /// Tempo-Rampe: Stützstellen (Quellzeit relativ zum Clipanfang, Tempo), linear interpoliert; leer = konstantes speed
+    std::vector<std::pair<double, double>> speedRamp;
     bool mirror = false;
     ColorAdjust color;
     StabMode stab = StabMode::HorizonFollow;
@@ -93,7 +95,13 @@ struct Clip {
     Transition transition;          // zum nächsten Clip
     double gain = 1.0;              // Tonlautstärke des Clips
     double length() const { return end - start; }                       // Quelldauer
-    double outLength() const { return (end - start) / std::max(0.01, std::abs(speed)); } // Dauer im Film
+    double outLength() const;                                           // Dauer im Film
+    /// Tempo an einer Quellzeit (relativ zum Clipanfang)
+    double speedAtSrc(double srcRel) const;
+    /// Quellzeit (relativ zum Clipanfang, 0 … length) zu einer Ausgabezeit im Clip
+    double srcAtOut(double outT) const;
+    /// Ausgabezeit zu einer Quellzeit (relativ)
+    double outAtSrc(double srcRel) const;
     ViewState viewAtClipTime(double t) const { return viewAt(keyframes, t); }
 
     QJsonObject toJson() const;
