@@ -1,3 +1,4 @@
+#include <cmath>
 #include "stabilize.h"
 #include <algorithm>
 

@@ -1,3 +1,4 @@
+#include <cmath>
 #include "project.h"
 #include <QFile>
 #include <QFileInfo>

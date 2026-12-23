@@ -1,4 +1,5 @@
 // Tests des Kerns: Protobuf, Geometrie, Linsenmodelle, DJI- und Insta360-Parser.
+#include <cmath>
 #include <QtTest>
 #include "core/beats.h"
 #include <QFile>

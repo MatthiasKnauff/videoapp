@@ -1,3 +1,4 @@
+#include <cmath>
 #include "lens.h"
 #include <algorithm>
 #include <sstream>

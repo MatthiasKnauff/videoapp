@@ -1,4 +1,5 @@
 // Tests der FFmpeg-Anbindung gegen die Beispieldateien (werden übersprungen, wenn sie fehlen).
+#include <cmath>
 #include "core/geom.h"
 #include <QtTest>
 #include <QFile>

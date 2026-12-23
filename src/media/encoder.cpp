@@ -1,3 +1,4 @@
+#include <cmath>
 #include "encoder.h"
 #include "probe.h"
 #include <algorithm>

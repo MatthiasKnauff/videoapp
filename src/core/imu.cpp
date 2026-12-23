@@ -1,3 +1,4 @@
+#include <cmath>
 #include "imu.h"
 #include <algorithm>
 

@@ -1,3 +1,4 @@
+#include <cmath>
 #include "dji.h"
 #include "pb.h"
 #include <algorithm>
