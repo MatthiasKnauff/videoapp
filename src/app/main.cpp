@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QIcon>
 #include <QSurfaceFormat>
 #include "mainwindow.h"
 #include "media/probe.h"
@@ -11,6 +12,7 @@ int main(int argc, char** argv)
     fmt.setSwapInterval(1);
     QSurfaceFormat::setDefaultFormat(fmt);
     QApplication app(argc, argv);
+    app.setWindowIcon(QIcon(":/icons/icon_256.png"));
     QCoreApplication::setOrganizationName("Knauff");
     QCoreApplication::setApplicationName("VideoApp");
     va::media::initFFmpeg();
