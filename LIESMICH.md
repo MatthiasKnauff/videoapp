@@ -16,8 +16,11 @@ in den Windows-Sicherheitseinstellungen ausschalten (ein Ausnahme-Eintrag je Pro
 - **Klick-Schnitt**: Datei wählen, in die Zeitleiste klicken – ein Clip mit der oben eingestellten Länge
   (2 s / 3 s / 5 s oder frei) entsteht um die Klickstelle. Clipgrenzen lassen sich an den Griffen ziehen,
   überlappende Clips derselben Datei werden zusammengeführt. Taste **C** setzt einen Clip am Abspielkopf.
-- **Blick**: Ziehen im Bild = Blickrichtung, Mausrad = Sichtfeld. Blickart: flach, Weitwinkel (Fischauge),
-  Kleiner Planet, Rundumbild. Keyframes für Blickführung innerhalb eines Clips (weich/linear/halten).
+- **Blick**: Ziehen im Bild = Blickrichtung, Mausrad = Sichtfeld (30°–360°). Blickarten wie in den Handy-Apps:
+  Automatisch (nach Sichtfeld), Linear, Dewarp/UltraWide, MegaView, Fischauge, Kleiner Planet/Kristallkugel, Rundumbild.
+  Keyframes für die Blickführung innerhalb eines Clips (weich/linear/halten), Bewegungsvorlagen (Kleiner Planet → Normal,
+  Orbit 360°, Himmel → Vorne, Zoom, Selfie, Vorne, Hyperlapse) und **Motivverfolgung**: „Motiv verfolgen“ drücken, ins Bild
+  klicken – der Blick folgt dem Motiv durch den ganzen Clip.
 - **Stitching** direkt aus den Herstellerkalibrierungen (Insta360-Offsets, DJI-Dewarp), mit
   Zwei-Band-Überblendung, Belichtungsangleich an der Naht, Nahtverlauf gegen Parallaxe und
   Parallaxe-Ausgleich; Selfie-Stick wird ausgeblendet.
@@ -25,7 +28,10 @@ in den Windows-Sicherheitseinstellungen ausschalten (ein Ausnahme-Eintrag je Pro
   Horizont gerade und Richtung folgt (Standard), Richtung fest, nur Horizont, aus.
 - **Film-Ansicht**: alle Clips nacheinander mit Übergängen (Überblenden, Schwarz, Weiß, Wischen, Zoom, Kreis,
   Schwenk); Übergang je Clip wählbar. **Clip-Ansicht**: eine Datei mit ihren Clips.
-- **Tempo** je Clip (0,25× … 8×, rückwärts), Spiegeln, Farbe (Belichtung, Helligkeit, Kontrast, Sättigung).
+- **Tempo** je Clip (0,25× … 8×, rückwärts) oder als **Tempo-Rampe** (Stützstellen, dazwischen gleitend – Bild und Ton
+  folgen), Spiegeln, Farbe (Belichtung, Helligkeit, Kontrast, Sättigung, Schärfe).
+- **Musik**: freie Musik in Openverse und Jamendo suchen (Vorhören, Lizenz wird gespeichert) oder eigene Datei;
+  Beat-Erkennung – mit „auf Beat schneiden“ rasten die Clipgrenzen auf die Beats. Ton in der Vorschau.
 - **Export**: Hochformat 9:16 (Standard), 4:5, 1:1, 16:9, 2,35:1 · 4K/2,7K/Full HD/HD ·
   HDR HLG oder PQ (HEVC 10 Bit), Dolby Vision 8.1 (über dovi_tool), SDR HEVC oder H.264.
   Mit Nvidia-Karte wird NVENC genutzt, sonst x265/x264.
