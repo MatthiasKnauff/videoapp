@@ -1125,7 +1125,7 @@ void MainWindow::trackSubject(const QPoint& pos)
         status_->setText("Bitte ins Bild klicken.");
         return;
     }
-    const int W = 512, H = 256;
+    const int W = 1024, H = 512; // Rundumbild fürs Verfolgen (0,35° je Pixel – auch kleine Motive)
     double lon = std::atan2(d.x, d.z) * R2D, lat = -std::asin(std::clamp(d.y, -1.0, 1.0)) * R2D;
     double x = track::xOfLon(lon, W), y = track::yOfLat(lat, H);
     status_->setText("Motiv wird verfolgt …");
@@ -1140,7 +1140,7 @@ void MainWindow::trackSubject(const QPoint& pos)
         status_->setText("Motivverfolgung: Bild konnte nicht gerendert werden.");
         return;
     }
-    track::Patch patch = track::takePatch(img, W, H, x, y, 24);
+    track::Patch patch = track::takePatch(img, W, H, x, y, 32);
     std::map<int, std::pair<double, double>> pathLonLat; // Bildindex → (lon, lat)
     int k0 = int(std::lround(ct / step));
     pathLonLat[k0] = { lon, lat };
@@ -1154,7 +1154,7 @@ void MainWindow::trackSubject(const QPoint& pos)
             img = viewer_->renderClipGray(idx, t, W, H);
             if (img.empty()) break;
             double nx, ny, score;
-            if (!track::match(img, W, H, pt, px, py, 20, nx, ny, score)) {
+            if (!track::match(img, W, H, pt, px, py, 28, nx, ny, score)) {
                 if (++lost > 5) break;
                 continue; // Position halten
             }
