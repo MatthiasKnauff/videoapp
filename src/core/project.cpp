@@ -119,6 +119,8 @@ static QJsonObject adjustJson(const Adjust& a)
     o["blendDeg"] = a.blendDeg;
     o["blendWideDeg"] = a.blendWideDeg;
     o["seamGain"] = a.seamGain;
+    o["seamCut"] = a.seamCut;
+    o["seamFlow"] = a.seamFlow;
     o["stickConeDeg"] = a.stickConeDeg;
     o["stickDir"] = QJsonArray { a.stickDir[0], a.stickDir[1], a.stickDir[2] };
     return o;
@@ -140,6 +142,8 @@ static Adjust adjustFrom(const QJsonObject& o)
     a.blendDeg = o["blendDeg"].toDouble(a.blendDeg);
     a.blendWideDeg = o["blendWideDeg"].toDouble(a.blendWideDeg);
     a.seamGain = o["seamGain"].toBool(a.seamGain);
+    a.seamCut = o["seamCut"].toBool(a.seamCut);
+    a.seamFlow = o["seamFlow"].toBool(a.seamFlow);
     a.stickConeDeg = o["stickConeDeg"].toDouble(a.stickConeDeg);
     if (o["stickDir"].isArray() && o["stickDir"].toArray().size() == 3)
         for (int i = 0; i < 3; ++i) a.stickDir[size_t(i)] = o["stickDir"].toArray()[i].toDouble();

@@ -104,8 +104,23 @@ private:
     GLuint probeFbo_ = 0, probeTex_ = 0, seamTex_ = 0;
     std::vector<float> seamLog_;    // zeitlich geglättet
     bool seamValid_ = false;
+    // Nahtverlauf gegen Parallaxe: Kostenbild (Azimut × Verschiebung) → je Azimut die Verschiebung der Naht (rad)
+    static constexpr int kCutPhi = 256, kCutDel = 33;
+    static constexpr double kCutMaxDeg = 8;
+    GLuint cutFbo_ = 0, cutTex_ = 0, shiftTex_ = 0;
+    std::vector<float> shift_;
+    bool shiftValid_ = false;
+    // Parallaxe-Ausgleich: Disparität je Azimut (rad) – nahe Dinge liegen in beiden Objektiven "hinter" der Naht
+    static constexpr int kFlowN = 33;
+    static constexpr double kFlowMinDeg = -2, kFlowMaxDeg = 14;
+    GLuint flowFbo_ = 0, flowTex_ = 0, dispTex_ = 0;
+    std::vector<float> disp_;
+    bool dispValid_ = false;
     void analyzeSeam(GLint uProbeLoc);
-    void resetSeam() { seamValid_ = false; }
+    void findSeam(GLint uProbeLoc);
+    void findFlow(GLint uProbeLoc);
+    std::vector<int> dpPath(const std::vector<float>& cost, int P, int D, float lambda) const;
+    void resetSeam() { seamValid_ = false; shiftValid_ = false; dispValid_ = false; }
     int outW_ = 0, outH_ = 0;
     int trackW_ = 0, trackH_ = 0;   // Objektivbild
     int texW_ = 0, texH_ = 0;       // hochgeladene Textur (side-by-side: doppelt so breit)

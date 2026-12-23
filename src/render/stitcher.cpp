@@ -78,7 +78,20 @@ uniform float uGain0, uGain1, uBlend, uMaxTheta0, uMaxTheta1, uExposure;
 uniform int uIn, uOut, uUseLut, uMirror;
 uniform float uFov, uAspect, uBright, uContrast, uSat;
 uniform sampler2D uSeam;     // log2(L1/L0) je Azimut um die Naht (Rig-xy-Ebene)
-uniform int uSeamOn, uProbe;
+uniform sampler2D uShift;    // Nahtverschiebung je Azimut (rad, + = zu Objektiv 0 hin)
+uniform sampler2D uFlow;     // Disparität je Azimut (rad): Objektiv 0 wird um −s/2, Objektiv 1 um +s/2 zur z-Achse gekippt
+uniform int uSeamOn, uShiftOn, uFlowOn, uProbe;
+uniform float uCutMax;       // halbe Breite des Suchbereichs (rad)
+uniform float uFlowMin, uFlowMax;
+
+// Richtung um den Winkel a zur Rig-z-Achse hin kippen (nahe der Naht)
+vec3 tiltZ(vec3 d, float a) {
+  vec3 zp = vec3(0.0, 0.0, 1.0) - d.z * d;
+  float n = length(zp);
+  if (n < 1e-6) return d;
+  return normalize(d * cos(a) + (zp / n) * sin(a));
+}
+vec3 seamDir(float phi, float del) { return vec3(cos(phi) * cos(del), sin(phi) * cos(del), sin(del)); }
 uniform vec3 uStick;         // Stick-Richtung im Rig-System
 uniform float uStickCos;     // cos(Kegel), 2.0 = aus
 
@@ -125,6 +138,12 @@ vec3 fetchYuv(sampler2D Y, sampler2D U, sampler2D V, vec2 uv) {
   float y = bicubic(Y, uv, uTexPx).r * uYuvScale;
   float u = textureLod(U, uv, 0.0).r * uYuvScale;
   float v = textureLod(V, uv, 0.0).r * uYuvScale;
+  return yuvToRgb(y, u, v);
+}
+vec3 fetchYuvAt(sampler2D Y, sampler2D U, sampler2D V, vec2 uv, float lod) {
+  float y = textureLod(Y, uv, lod).r * uYuvScale;
+  float u = textureLod(U, uv, max(lod - 1.0, 0.0)).r * uYuvScale;
+  float v = textureLod(V, uv, max(lod - 1.0, 0.0)).r * uYuvScale;
   return yuvToRgb(y, u, v);
 }
 vec3 fetchYuvLow(sampler2D Y, sampler2D U, sampler2D V, vec2 uv) {
@@ -177,11 +196,50 @@ void main() {
     float phi = vUv.x * 6.28318531;
     float del = (vUv.y - 0.5) * 0.1396;
     dRig = vec3(cos(phi) * cos(del), sin(phi) * cos(del), sin(del));
+  } else if (uProbe == 2) {
+    // Nahtsuche: Azimut über x, Verschiebung ±uCutMax über y
+    float phi = vUv.x * 6.28318531;
+    float del = (vUv.y - 0.5) * 2.0 * uCutMax;
+    dRig = vec3(cos(phi) * cos(del), sin(phi) * cos(del), sin(del));
+  } else if (uProbe == 3) {
+    // Disparitätssuche: Azimut über x, Disparität s über y; Objektiv 0 bei δ−s/2, Objektiv 1 bei δ+s/2 über ein Band ±3°
+    float phi = vUv.x * 6.28318531;
+    float sdisp = mix(uFlowMin, uFlowMax, vUv.y);
+    float cost = 0.0; float ok = 1.0;
+    for (int k = -3; k <= 3; ++k) {
+      float del = float(k) * 0.01745;
+      vec2 pa, pb; float wa, wb, ta, tb;
+      bool oa = lensUv(0, seamDir(phi, del - 0.5 * sdisp), pa, wa, ta);
+      bool ob = lensUv(1, seamDir(phi, del + 0.5 * sdisp), pb, wb, tb);
+      if (!oa || !ob || wa < 0.3 || wb < 0.3) { ok = 0.0; break; }
+      vec3 a = decodeInput(fetchYuvAt(uY0, uU0, uV0, pa, 2.0), uIn) * uGain0;
+      vec3 b = decodeInput(fetchYuvAt(uY1, uU1, uV1, pb, 2.0), uIn) * uGain1;
+      if (uSeamOn == 1) { float lg = texture(uSeam, vec2(vUv.x, 0.5)).r; a *= exp2(lg * 0.5); b *= exp2(-lg * 0.5); }
+      vec3 dd = abs(a - b) / (0.5 * (a + b) + 0.02);
+      cost += dot(dd, vec3(0.2627, 0.6780, 0.0593)) + 0.5 * max(dd.r, max(dd.g, dd.b));
+    }
+    fragColor = vec4(cost / 7.0, ok, 0.0, 1.0);
+    return;
   }
   vec2 uv0, uv1;
   float w0, w1, t0, t1;
-  bool ok0 = lensUv(0, dRig, uv0, w0, t0);
-  bool ok1 = lensUv(1, dRig, uv1, w1, t1);
+  vec3 d0 = dRig, d1 = dRig;
+  float phiN = atan(dRig.y, dRig.x) / 6.28318531 + 0.5;
+  if (uFlowOn == 1 && uProbe == 0) {
+    // nahe der Naht beide Objektive um die halbe Disparität aufeinander zu kippen (ausklingend bis 25° von der Naht)
+    float sdisp = texture(uFlow, vec2(phiN, 0.5)).r;
+    float r = 1.0 - smoothstep(0.105, 0.42, abs(dRig.z));
+    float a = 0.5 * sdisp * r;
+    d0 = tiltZ(dRig, -a);
+    d1 = tiltZ(dRig, a);
+  }
+  bool ok0 = lensUv(0, d0, uv0, w0, t0);
+  bool ok1 = lensUv(1, d1, uv1, w1, t1);
+  if (uProbe == 0) {
+    // Nahtentscheidung mit den unverschobenen Winkeln
+    t0 = acos(clamp((uRot0 * dRig).z, -1.0, 1.0));
+    t1 = acos(clamp((uRot1 * dRig).z, -1.0, 1.0));
+  }
   vec3 c0 = ok0 ? fetchYuv(uY0, uU0, uV0, uv0) : vec3(0.0);
   vec3 c1 = ok1 ? fetchYuv(uY1, uU1, uV1, uv1) : vec3(0.0);
   if (uProbe == 1) {
@@ -189,6 +247,25 @@ void main() {
     float l1 = dot(decodeInput(c1, uIn) * uGain1, vec3(0.2627, 0.6780, 0.0593));
     float ok = (w0 > 0.3 && w1 > 0.3 && max(c0.r, max(c0.g, c0.b)) < 0.97 && max(c1.r, max(c1.g, c1.b)) < 0.97) ? 1.0 : 0.0;
     fragColor = vec4(l0, l1, ok, 1.0);
+    return;
+  }
+  if (uProbe == 2) {
+    // Kosten: Unterschied beider Objektive (Helligkeit und Farbe, mit Belichtungsangleich an der Naht)
+    if (uFlowOn == 1) {
+      float sdisp = texture(uFlow, vec2(vUv.x, 0.5)).r;
+      ok0 = lensUv(0, tiltZ(dRig, -0.5 * sdisp), uv0, w0, t0);
+      ok1 = lensUv(1, tiltZ(dRig, 0.5 * sdisp), uv1, w1, t1);
+      c0 = ok0 ? fetchYuv(uY0, uU0, uV0, uv0) : vec3(0.0);
+      c1 = ok1 ? fetchYuv(uY1, uU1, uV1, uv1) : vec3(0.0);
+    }
+    float lg = uSeamOn == 1 ? texture(uSeam, vec2(vUv.x, 0.5)).r : 0.0;
+    vec3 a = decodeInput(c0, uIn) * (uGain0 * exp2(lg * 0.5));
+    vec3 b = decodeInput(c1, uIn) * (uGain1 * exp2(-lg * 0.5));
+    // relativer Unterschied, damit helle und dunkle Bereiche gleich zählen
+    vec3 dd = abs(a - b) / (0.5 * (a + b) + 0.02);
+    float cost = dot(dd, vec3(0.2627, 0.6780, 0.0593)) + 0.5 * max(dd.r, max(dd.g, dd.b));
+    float ok = (w0 > 0.3 && w1 > 0.3) ? 1.0 : 0.0;
+    fragColor = vec4(cost, ok, 0.0, 1.0);
     return;
   }
   float blend = uBlend, blendWide = uBlendWide;
@@ -202,6 +279,7 @@ void main() {
   float n0 = w0, n1 = w1, b0 = w0, b1 = w1;
   if (w0 > 0.0 && w1 > 0.0) {
     float d = t1 - t0;
+    if (uShiftOn == 1) d -= 2.0 * texture(uShift, vec2(phiN, 0.5)).r;
     float sn = smoothstep(-blend, blend, d);
     float sw = smoothstep(-blendWide, blendWide, d);
     n0 *= sn; n1 *= (1.0 - sn);
@@ -212,8 +290,7 @@ void main() {
   // Belichtungsangleich: Verhältnis an der Naht je Azimut, Korrektur rampt vom Objektivzentrum zur Naht (halb/halb)
   float g0 = 1.0, g1 = 1.0;
   if (uSeamOn == 1) {
-    float phi = atan(dRig.y, dRig.x) / 6.28318531 + 0.5;
-    float lg = texture(uSeam, vec2(phi, 0.5)).r;
+    float lg = texture(uSeam, vec2(phiN, 0.5)).r;
     g0 = exp2(lg * 0.5 * smoothstep(0.6, 1.5708, t0));
     g1 = exp2(-lg * 0.5 * smoothstep(0.6, 1.5708, t1));
   }
@@ -345,6 +422,39 @@ bool Stitcher::init(std::string* error)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     std::vector<float> zero(kSeamN, 0.f);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, kSeamN, 1, 0, GL_RED, GL_FLOAT, zero.data());
+    glGenFramebuffers(1, &cutFbo_);
+    glGenTextures(1, &cutTex_);
+    glBindTexture(GL_TEXTURE_2D, cutTex_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, kCutPhi, kCutDel, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glBindFramebuffer(GL_FRAMEBUFFER, cutFbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, cutTex_, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glGenTextures(1, &shiftTex_);
+    glBindTexture(GL_TEXTURE_2D, shiftTex_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    std::vector<float> zero2(kCutPhi, 0.f);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, kCutPhi, 1, 0, GL_RED, GL_FLOAT, zero2.data());
+    glGenFramebuffers(1, &flowFbo_);
+    glGenTextures(1, &flowTex_);
+    glBindTexture(GL_TEXTURE_2D, flowTex_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, kCutPhi, kFlowN, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glBindFramebuffer(GL_FRAMEBUFFER, flowFbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, flowTex_, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glGenTextures(1, &dispTex_);
+    glBindTexture(GL_TEXTURE_2D, dispTex_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, kCutPhi, 1, 0, GL_RED, GL_FLOAT, zero2.data());
     ready_ = true;
     return true;
 }
@@ -689,6 +799,17 @@ bool Stitcher::render(const View& view, const ColorSettings& cs, int targetFbo)
     glBindTexture(GL_TEXTURE_2D, seamTex_);
     glUniform1i(U("uSeam"), 9);
     glUniform1i(U("uSeamOn"), adj_.seamGain && single_ < 0 ? 1 : 0);
+    glActiveTexture(GL_TEXTURE10);
+    glBindTexture(GL_TEXTURE_2D, shiftTex_);
+    glUniform1i(U("uShift"), 10);
+    glUniform1i(U("uShiftOn"), adj_.seamCut && single_ < 0 ? 1 : 0);
+    glUniform1f(U("uCutMax"), float(kCutMaxDeg * D2R));
+    glActiveTexture(GL_TEXTURE11);
+    glBindTexture(GL_TEXTURE_2D, dispTex_);
+    glUniform1i(U("uFlow"), 11);
+    glUniform1i(U("uFlowOn"), adj_.seamFlow && single_ < 0 ? 1 : 0);
+    glUniform1f(U("uFlowMin"), float(kFlowMinDeg * D2R));
+    glUniform1f(U("uFlowMax"), float(kFlowMaxDeg * D2R));
     glUniform1i(U("uProbe"), 0);
     {
         dvec3 sd(adj_.stickDir[0], adj_.stickDir[1], adj_.stickDir[2]);
@@ -712,8 +833,10 @@ bool Stitcher::render(const View& view, const ColorSettings& cs, int targetFbo)
         glUniform1f(U("uZoom"), float(std::clamp(hf / 90.0, 0.1, 1.0)));
         glUniform1f(U("uRollRad"), float(roll * D2R));
     }
-    if (adj_.seamGain && single_ < 0) {
-        analyzeSeam(U("uProbe"));
+    if (single_ < 0 && (adj_.seamGain || adj_.seamCut || adj_.seamFlow)) {
+        if (adj_.seamGain) analyzeSeam(U("uProbe"));
+        if (adj_.seamFlow) findFlow(U("uProbe"));
+        if (adj_.seamCut) findSeam(U("uProbe"));
         // Ziel wieder binden
         glBindFramebuffer(GL_FRAMEBUFFER, targetFbo < 0 ? fbo_ : GLuint(targetFbo));
         glViewport(0, 0, w, h);
@@ -788,6 +911,108 @@ void Stitcher::analyzeSeam(GLint uProbeLoc)
     glActiveTexture(GL_TEXTURE9);
     glBindTexture(GL_TEXTURE_2D, seamTex_);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kSeamN, 1, GL_RED, GL_FLOAT, seamLog_.data());
+}
+
+std::vector<int> Stitcher::dpPath(const std::vector<float>& cost, int P, int D, float lambda) const
+{
+    // dynamische Programmierung entlang des Azimuts (zirkulär: zwei Durchläufe, der zweite startet beim Ergebnis des ersten)
+    std::vector<float> acc(size_t(P) * D);
+    std::vector<int> from(size_t(P) * D);
+    auto run = [&](int startY) {
+        for (int y = 0; y < D; ++y) acc[size_t(y)] = cost[size_t(y)] + (startY < 0 ? 0.f : lambda * std::abs(y - startY));
+        for (int x = 1; x < P; ++x)
+            for (int y = 0; y < D; ++y) {
+                float best = 1e30f;
+                int bi = y;
+                for (int k = std::max(0, y - 4); k <= std::min(D - 1, y + 4); ++k) {
+                    float v = acc[size_t(x - 1) * D + k] + lambda * std::abs(y - k);
+                    if (v < best) { best = v; bi = k; }
+                }
+                acc[size_t(x) * D + y] = best + cost[size_t(x) * D + y];
+                from[size_t(x) * D + y] = bi;
+            }
+        int endY = 0;
+        for (int y = 1; y < D; ++y)
+            if (acc[size_t(P - 1) * D + y] < acc[size_t(P - 1) * D + endY]) endY = y;
+        std::vector<int> path((size_t)P);
+        for (int x = P - 1, y = endY; x >= 0; --x) {
+            path[size_t(x)] = y;
+            y = from[size_t(x) * D + y];
+        }
+        return path;
+    };
+    auto path = run(-1);
+    return run(path.back());
+}
+
+void Stitcher::findSeam(GLint uProbeLoc)
+{
+    glBindFramebuffer(GL_FRAMEBUFFER, cutFbo_);
+    glViewport(0, 0, kCutPhi, kCutDel);
+    glUniform1i(uProbeLoc, 2);
+    glBindVertexArray(vao_);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+    glUniform1i(uProbeLoc, 0);
+    std::vector<float> px(size_t(kCutPhi) * kCutDel * 4);
+    glReadPixels(0, 0, kCutPhi, kCutDel, GL_RGBA, GL_FLOAT, px.data());
+    // Kosten je (Azimut, Verschiebung); ungültig = teuer; leichte Bevorzugung der Mitte
+    const int P = kCutPhi, D = kCutDel, mid = D / 2;
+    std::vector<float> cost(size_t(P) * D);
+    for (int x = 0; x < P; ++x)
+        for (int y = 0; y < D; ++y) {
+            const float* p = &px[(size_t(y) * P + x) * 4];
+            float c = p[1] > 0.5f ? std::min(p[0], 4.0f) : 4.0f;
+            cost[size_t(x) * D + y] = c + 0.004f * std::abs(y - mid);
+        }
+    auto path = dpPath(cost, P, D, 0.06f);
+    std::vector<float> sh((size_t)P);
+    for (int x = 0; x < P; ++x) sh[size_t(x)] = float((path[size_t(x)] - mid) * (2.0 * kCutMaxDeg * D2R) / (D - 1));
+    if (!shiftValid_ || shift_.size() != size_t(P)) {
+        shift_ = sh;
+        shiftValid_ = true;
+    } else {
+        for (int x = 0; x < P; ++x) shift_[size_t(x)] = 0.6f * shift_[size_t(x)] + 0.4f * sh[size_t(x)];
+    }
+    glActiveTexture(GL_TEXTURE10);
+    glBindTexture(GL_TEXTURE_2D, shiftTex_);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, P, 1, GL_RED, GL_FLOAT, shift_.data());
+}
+
+void Stitcher::findFlow(GLint uProbeLoc)
+{
+    glBindFramebuffer(GL_FRAMEBUFFER, flowFbo_);
+    glViewport(0, 0, kCutPhi, kFlowN);
+    glUniform1i(uProbeLoc, 3);
+    glBindVertexArray(vao_);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+    glUniform1i(uProbeLoc, 0);
+    std::vector<float> px(size_t(kCutPhi) * kFlowN * 4);
+    glReadPixels(0, 0, kCutPhi, kFlowN, GL_RGBA, GL_FLOAT, px.data());
+    const int P = kCutPhi, D = kFlowN;
+    // Disparität 0 liegt bei y0; leichte Bevorzugung von 0 (ferne Dinge)
+    const double stepDeg = (kFlowMaxDeg - kFlowMinDeg) / (D - 1);
+    const int y0 = int(std::lround(-kFlowMinDeg / stepDeg));
+    std::vector<float> cost(size_t(P) * D);
+    for (int x = 0; x < P; ++x)
+        for (int y = 0; y < D; ++y) {
+            const float* p = &px[(size_t(y) * P + x) * 4];
+            float c = p[1] > 0.5f ? std::min(p[0], 4.0f) : 4.0f;
+            cost[size_t(x) * D + y] = c + 0.006f * std::abs(y - y0);
+        }
+    auto path = dpPath(cost, P, D, 0.05f);
+    std::vector<float> dv((size_t)P);
+    for (int x = 0; x < P; ++x) dv[size_t(x)] = float((kFlowMinDeg + path[size_t(x)] * stepDeg) * D2R);
+    if (!dispValid_ || disp_.size() != size_t(P)) {
+        disp_ = dv;
+        dispValid_ = true;
+    } else {
+        for (int x = 0; x < P; ++x) disp_[size_t(x)] = 0.6f * disp_[size_t(x)] + 0.4f * dv[size_t(x)];
+    }
+    glActiveTexture(GL_TEXTURE11);
+    glBindTexture(GL_TEXTURE_2D, dispTex_);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, P, 1, GL_RED, GL_FLOAT, disp_.data());
 }
 
 bool Stitcher::readPixels(std::vector<uint16_t>& out, bool withAlpha)

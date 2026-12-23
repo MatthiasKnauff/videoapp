@@ -29,6 +29,8 @@ struct Adjust {
     double blendDeg = 2;                       // halbe Breite der Überblendung an der Naht (Feinstruktur)
     double blendWideDeg = 15;                  // halbe Breite der Überblendung der Grobstruktur (Zwei-Band)
     bool seamGain = true;                      // Belichtungsangleich an der Naht (je Azimut, aus der Überlappung gemessen)
+    bool seamCut = true;                       // Naht je Bild dorthin legen, wo beide Objektive übereinstimmen (Parallaxe)
+    bool seamFlow = true;                      // Parallaxe-Ausgleich: beide Objektive an der Naht aufeinander zu verschieben
     double stickConeDeg = 0;                   // Selfie-Stick ausblenden: Kegel (halber Öffnungswinkel) um stickDir, 0 = aus
     std::array<double, 3> stickDir { 0, 1, 0 }; // Richtung des Sticks im Rig-System (Insta360: Kameraunterseite = +y im Bild von Objektiv 0)
 };

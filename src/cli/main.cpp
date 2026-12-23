@@ -69,6 +69,9 @@ static int cmdStill(const QStringList& args, QCommandLineParser& p)
         out() << "Fehler: " << m.error << "\n";
         return 1;
     }
+    // Naht-Diagnose: --naht aus|einfach|voll (einfach = ohne Nahtsuche und Angleich, nur Zwei-Band)
+    if (p.value("naht") == "einfach") { m.adjust.seamCut = false; m.adjust.seamGain = false; m.adjust.seamFlow = false; }
+    if (p.value("naht") == "aus") { m.adjust.seamCut = false; m.adjust.seamGain = false; m.adjust.seamFlow = false; m.adjust.blendWideDeg = 0; }
     Project proj;
     proj.media.push_back(m);
     proj.stabDefault = stabModeFromName(p.value("stab"));
@@ -191,6 +194,7 @@ int main(int argc, char** argv)
     p.addPositionalArgument("befehl", "info | still | export | schnell");
     p.addPositionalArgument("datei", "Video- oder Projektdatei");
     p.addOption({ "zeit", "Zeitpunkt (s)", "s", "0" });
+    p.addOption({ "naht", "Naht-Diagnose: voll (Standard) | einfach | aus", "art", "voll" });
     p.addOption({ "aus", "Ausgabedatei", "datei" });
     p.addOption({ "rundum", "Rundumbild statt flacher Ansicht" });
     p.addOption({ "yaw", "Blick nach rechts/links (Grad)", "g", "0" });
