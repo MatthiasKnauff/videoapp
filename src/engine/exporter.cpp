@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QTemporaryDir>
 #include <algorithm>
+#include <future>
 #include <cmath>
 #include "compositor.h"
 #include "media/encoder.h"
@@ -190,10 +191,24 @@ bool Exporter::run(const ExportJob& job, const ExportProgress& progress, const C
     info_ = QString("Encoder: %1, %2×%3, %4 fps").arg(QString::fromStdString(enc.videoCodecUsed())).arg(w).arg(h).arg(fps, 0, 'f', 2);
     if (progress) progress(0, "Ton mischen …");
     media::AudioBuffer audio = mixFilmAudio(p, es.audioRate, nullptr, cancelled);
+    // Pipeline: Bild N wird gerendert und ausgelesen, während Bild N−1 im Hintergrund umgerechnet und encodiert wird
     size_t audioPos = 0;
-    std::vector<uint16_t> rgb;
+    std::vector<uint16_t> rgb, rgbEnc;
+    std::future<bool> encoding;
+    bool encodeFailed = false;
+    auto pushFrame = [&](std::vector<uint16_t>& buf, int64_t i) {
+        if (!enc.pushVideoRgb16(buf.data(), size_t(w) * 6, false)) return false;
+        size_t want = size_t(std::llround(double(i + 1) * es.audioRate / fps));
+        want = std::min(want, audio.frames());
+        if (want > audioPos) {
+            enc.pushAudio(audio.samples.data() + audioPos * 2, want - audioPos);
+            audioPos = want;
+        }
+        return true;
+    };
     for (int64_t i = 0; i < total; ++i) {
         if (cancelled && cancelled()) {
+            if (encoding.valid()) encoding.wait();
             error_ = "abgebrochen";
             enc.finish();
             QFile::remove(encodePath);
@@ -201,22 +216,24 @@ bool Exporter::run(const ExportJob& job, const ExportProgress& progress, const C
         }
         double t = double(i) / fps;
         if (!comp.renderFilm(t, &err)) {
+            if (encoding.valid()) encoding.wait();
             error_ = QString::fromStdString(err);
             enc.finish();
             return false;
         }
         comp.readPixels16(rgb);
-        if (!enc.pushVideoRgb16(rgb.data(), size_t(w) * 6, false)) {
+        if (encoding.valid() && !encoding.get()) encodeFailed = true;
+        if (encodeFailed) {
             error_ = QString::fromStdString(enc.error());
             return false;
         }
-        size_t want = size_t(std::llround(double(i + 1) * es.audioRate / fps));
-        want = std::min(want, audio.frames());
-        if (want > audioPos) {
-            enc.pushAudio(audio.samples.data() + audioPos * 2, want - audioPos);
-            audioPos = want;
-        }
+        std::swap(rgb, rgbEnc);
+        encoding = std::async(std::launch::async, pushFrame, std::ref(rgbEnc), i);
         if (progress && (i % 5 == 0 || i + 1 == total)) progress(double(i + 1) / total * (fmt == "dovi81" ? 0.9 : 1.0), QString("Bild %1 von %2").arg(i + 1).arg(total));
+    }
+    if (encoding.valid() && !encoding.get()) {
+        error_ = QString::fromStdString(enc.error());
+        return false;
     }
     if (!enc.finish()) {
         error_ = QString::fromStdString(enc.error());
