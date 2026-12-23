@@ -1,5 +1,6 @@
 #include "exporter.h"
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
@@ -207,6 +208,10 @@ bool Exporter::run(const ExportJob& job, const ExportProgress& progress, const C
         }
         return true;
     };
+    // Zeitmessung je Stufe (für die Meldung am Ende): Rendern, Auslesen, Warten auf den Encoder
+    double tRender = 0, tRead = 0, tWait = 0;
+    QElapsedTimer clock;
+    clock.start();
     for (int64_t i = 0; i < total; ++i) {
         if (cancelled && cancelled()) {
             if (encoding.valid()) encoding.wait();
@@ -216,14 +221,21 @@ bool Exporter::run(const ExportJob& job, const ExportProgress& progress, const C
             return false;
         }
         double t = double(i) / fps;
+        qint64 t0 = clock.nsecsElapsed();
         if (!comp.renderFilm(t, &err)) {
             if (encoding.valid()) encoding.wait();
             error_ = QString::fromStdString(err);
             enc.finish();
             return false;
         }
+        qint64 t1 = clock.nsecsElapsed();
         comp.readPixels16(rgb);
+        qint64 t2 = clock.nsecsElapsed();
         if (encoding.valid() && !encoding.get()) encodeFailed = true;
+        qint64 t3 = clock.nsecsElapsed();
+        tRender += double(t1 - t0) * 1e-9;
+        tRead += double(t2 - t1) * 1e-9;
+        tWait += double(t3 - t2) * 1e-9;
         if (encodeFailed) {
             error_ = QString::fromStdString(enc.error());
             return false;
@@ -235,6 +247,11 @@ bool Exporter::run(const ExportJob& job, const ExportProgress& progress, const C
     if (encoding.valid() && !encoding.get()) {
         error_ = QString::fromStdString(enc.error());
         return false;
+    }
+    if (total > 0) {
+        double n = double(total);
+        info_ += QString("\n%1 Bilder, %2 ms je Bild (Rendern %3 ms, Auslesen %4 ms, Warten auf Encoder %5 ms)")
+                    .arg(total).arg(clock.elapsed() / n, 0, 'f', 0).arg(tRender / n * 1000, 0, 'f', 0).arg(tRead / n * 1000, 0, 'f', 0).arg(tWait / n * 1000, 0, 'f', 0);
     }
     if (!enc.finish()) {
         error_ = QString::fromStdString(enc.error());
