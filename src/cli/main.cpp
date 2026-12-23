@@ -99,7 +99,7 @@ static int cmdStill(const QStringList& args, QCommandLineParser& p)
     comp.setProject(&proj, engine::defaultCacheDir(), false, 1280, true);
     comp.setOutput(w, h, p.isSet("hlg") ? color::Output::HLG : color::Output::SDR);
     ViewState v;
-    v.kind = rundum ? ViewKind::Equirect : ViewKind::Flat;
+    v.kind = rundum ? ViewKind::Equirect : (p.value("art").isEmpty() ? ViewKind::Flat : viewKindFromName(p.value("art")));
     v.yaw = p.value("yaw").toDouble();
     v.pitch = p.value("pitch").toDouble();
     v.fov = p.value("fov").toDouble() > 0 ? p.value("fov").toDouble() : 90;
@@ -200,6 +200,7 @@ int main(int argc, char** argv)
     p.addPositionalArgument("datei", "Video- oder Projektdatei");
     p.addOption({ "zeit", "Zeitpunkt (s)", "s", "0" });
     p.addOption({ "naht", "Naht-Diagnose: voll (Standard) | einfach | aus", "art", "voll" });
+    p.addOption({ "art", "Blickart: normal | dewarp | zylinder | fisheye | planet | rundum | auto", "art", "" });
     p.addOption({ "aus", "Ausgabedatei", "datei" });
     p.addOption({ "rundum", "Rundumbild statt flacher Ansicht" });
     p.addOption({ "yaw", "Blick nach rechts/links (Grad)", "g", "0" });

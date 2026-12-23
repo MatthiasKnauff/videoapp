@@ -292,11 +292,12 @@ void MainWindow::buildUi()
             if (!k && c->keyframes.size() == 1) k = &c->keyframes[0];
             if (!k) return;
             k->fov = std::clamp(k->fov * factor, 30.0, k->kind == ViewKind::Flat ? 150.0 : 360.0);
+            if (k->kind == ViewKind::Flat && k->fov > 100) k->kind = ViewKind::Auto; // über 100°: Projektion automatisch
             clipPanel_->setClipTime(ct);
             projectChanged(true);
         } else {
             ViewState& fv = freeView(mediaId_);
-            fv.fov = std::clamp(fv.fov * factor, 30.0, 150.0);
+            fv.fov = std::clamp(fv.fov * factor, 30.0, fv.kind == ViewKind::Flat ? 150.0 : 360.0);
             render();
         }
     });
@@ -481,7 +482,8 @@ ViewState& MainWindow::freeView(const QString& mediaId)
 {
     if (!freeViews_.contains(mediaId)) {
         ViewState v;
-        v.fov = 90;
+        v.fov = 110;
+        v.kind = ViewKind::Auto;
         freeViews_[mediaId] = v;
     }
     return freeViews_[mediaId];

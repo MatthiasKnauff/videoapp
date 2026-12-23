@@ -46,7 +46,12 @@ struct MediaItem {
 };
 
 /// Blickart (Projektion der Ausgabe)
-enum class ViewKind { Flat, Fisheye, Stereographic, Equirect };
+/// Flat = Linear (geradlinig), Panini = „Dewarp/UltraWide“ (weit, senkrechte Linien bleiben gerade),
+/// Cylindrical = „MegaView“ (zylindrisch, für breite Formate), Fisheye, Stereographic = Kleiner Planet,
+/// Equirect = Rundumbild, Auto = Projektion nach Sichtfeld (eng: linear, weit: Panini, sehr weit: Planet)
+enum class ViewKind { Flat, Fisheye, Stereographic, Equirect, Panini, Cylindrical, Auto };
+/// Für Auto: tatsächliche Projektion zu einem Sichtfeld
+ViewKind resolveViewKind(ViewKind k, double fovDeg);
 
 /// Blick auf das Rundumbild zu einem Zeitpunkt (Keyframe); ein Clip hat mindestens einen.
 struct Keyframe {

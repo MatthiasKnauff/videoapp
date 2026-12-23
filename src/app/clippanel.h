@@ -34,6 +34,7 @@ private:
     void build();
     Keyframe* currentKeyframe();
     void applyView(bool finished);
+    void applyTemplate(const QString& name);
     void refreshKeyframes();
     void setEnabledAll(bool on);
 
@@ -44,6 +45,7 @@ private:
 
     QLabel* title_ = nullptr;
     QComboBox* kind_ = nullptr;
+    QComboBox* templates_ = nullptr;
     QSlider *yaw_ = nullptr, *pitch_ = nullptr, *roll_ = nullptr, *fov_ = nullptr;
     QLabel *yawL_ = nullptr, *pitchL_ = nullptr, *rollL_ = nullptr, *fovL_ = nullptr;
     QListWidget* keys_ = nullptr;

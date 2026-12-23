@@ -33,6 +33,9 @@ QString viewKindName(ViewKind k)
     case ViewKind::Fisheye: return "fisheye";
     case ViewKind::Stereographic: return "planet";
     case ViewKind::Equirect: return "rundum";
+    case ViewKind::Panini: return "dewarp";
+    case ViewKind::Cylindrical: return "zylinder";
+    case ViewKind::Auto: return "auto";
     default: return "normal";
     }
 }
@@ -41,7 +44,17 @@ ViewKind viewKindFromName(const QString& s)
     if (s == "fisheye") return ViewKind::Fisheye;
     if (s == "planet") return ViewKind::Stereographic;
     if (s == "rundum") return ViewKind::Equirect;
+    if (s == "dewarp") return ViewKind::Panini;
+    if (s == "zylinder") return ViewKind::Cylindrical;
+    if (s == "auto") return ViewKind::Auto;
     return ViewKind::Flat;
+}
+ViewKind resolveViewKind(ViewKind k, double fovDeg)
+{
+    if (k != ViewKind::Auto) return k;
+    if (fovDeg <= 100) return ViewKind::Flat;
+    if (fovDeg <= 170) return ViewKind::Panini;
+    return ViewKind::Stereographic;
 }
 
 static double ease(const QString& e, double f)

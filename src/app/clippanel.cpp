@@ -50,8 +50,27 @@ void ClipPanel::build()
     auto* gView = new QGroupBox("Blick");
     auto* fv = new QFormLayout(gView);
     kind_ = new QComboBox;
-    kind_->addItems({ "Flach (normal)", "Weitwinkel (Fischauge)", "Kleiner Planet", "Rundumbild 360°" });
+    kind_->addItem("Automatisch (nach Sichtfeld)", int(ViewKind::Auto));
+    kind_->addItem("Linear (geradlinig)", int(ViewKind::Flat));
+    kind_->addItem("Dewarp / UltraWide (Panini)", int(ViewKind::Panini));
+    kind_->addItem("MegaView (zylindrisch)", int(ViewKind::Cylindrical));
+    kind_->addItem("Fischauge", int(ViewKind::Fisheye));
+    kind_->addItem("Kleiner Planet / Kristallkugel", int(ViewKind::Stereographic));
+    kind_->addItem("Rundumbild 360°", int(ViewKind::Equirect));
     fv->addRow("Art", kind_);
+    templates_ = new QComboBox;
+    templates_->addItem("Bewegungsvorlage wählen …", "");
+    templates_->addItem("Kleiner Planet → Normal", "planet-normal");
+    templates_->addItem("Normal → Kleiner Planet", "normal-planet");
+    templates_->addItem("Kristallkugel → Normal", "kugel-normal");
+    templates_->addItem("Rundblick 360° (Orbit)", "orbit");
+    templates_->addItem("Himmel → Vorne", "himmel-vorne");
+    templates_->addItem("Hineinzoomen", "zoom-rein");
+    templates_->addItem("Herauszoomen", "zoom-raus");
+    templates_->addItem("Selfie (Blick auf den Träger)", "selfie");
+    templates_->addItem("Vorne (Blick in Laufrichtung)", "vorne");
+    templates_->addItem("Hyperlapse (4×, Richtung fest)", "hyperlapse");
+    fv->addRow("Vorlage", templates_);
     auto addSlider = [&](const QString& name, QSlider*& s, QLabel*& l, int lo, int hi, int val) {
         s = slider(lo, hi, val);
         l = new QLabel;
@@ -66,7 +85,7 @@ void ClipPanel::build()
     addSlider("Schwenk", yaw_, yawL_, -180, 180, 0);
     addSlider("Neigung", pitch_, pitchL_, -90, 90, 0);
     addSlider("Horizont", roll_, rollL_, -180, 180, 0);
-    addSlider("Sichtfeld", fov_, fovL_, 30, 360, 90);
+    addSlider("Sichtfeld", fov_, fovL_, 30, 360, 110);
     lay->addWidget(gView);
 
     // Keyframes
@@ -150,6 +169,12 @@ void ClipPanel::build()
     viewSlider(roll_);
     viewSlider(fov_);
     connect(kind_, &QComboBox::currentIndexChanged, this, [this] { applyView(true); });
+    connect(templates_, &QComboBox::currentIndexChanged, this, [this](int idx) {
+        if (syncing_ || !clip_ || idx <= 0) return;
+        applyTemplate(templates_->currentData().toString());
+        QSignalBlocker b(templates_);
+        templates_->setCurrentIndex(0);
+    });
     connect(easing_, &QComboBox::currentIndexChanged, this, [this] {
         if (syncing_ || !clip_) return;
         if (Keyframe* k = currentKeyframe()) k->easing = easing_->currentText();
@@ -268,7 +293,7 @@ void ClipPanel::setClipTime(double t)
     pitchL_->setText(QString("%1°").arg(v.pitch, 0, 'f', 0));
     rollL_->setText(QString("%1°").arg(v.roll, 0, 'f', 0));
     fovL_->setText(QString("%1°").arg(v.fov, 0, 'f', 0));
-    kind_->setCurrentIndex(int(v.kind));
+    kind_->setCurrentIndex(std::max(0, kind_->findData(int(v.kind))));
     // nächstliegender Keyframe in der Liste
     int best = -1;
     double bd = 1e9;
@@ -317,6 +342,56 @@ void ClipPanel::refreshKeyframes()
     syncing_ = false;
 }
 
+void ClipPanel::applyTemplate(const QString& name)
+{
+    if (!clip_) return;
+    double len = clip_->outLength();
+    ViewState cur = clip_->viewAtClipTime(0);
+    auto key = [&](double t, double yaw, double pitch, double fov, ViewKind kind, const QString& easing = "weich") {
+        Keyframe k;
+        k.t = t;
+        k.yaw = yaw;
+        k.pitch = pitch;
+        k.roll = 0;
+        k.fov = fov;
+        k.kind = kind;
+        k.easing = easing;
+        return k;
+    };
+    std::vector<Keyframe> ks;
+    if (name == "planet-normal") {
+        ks = { key(0, cur.yaw, -90, 300, ViewKind::Stereographic), key(len, cur.yaw, 0, 110, ViewKind::Auto) };
+    } else if (name == "normal-planet") {
+        ks = { key(0, cur.yaw, 0, 110, ViewKind::Auto), key(len, cur.yaw, -90, 300, ViewKind::Stereographic) };
+    } else if (name == "kugel-normal") {
+        ks = { key(0, cur.yaw, 0, 330, ViewKind::Stereographic), key(len, cur.yaw, 0, 110, ViewKind::Auto) };
+    } else if (name == "orbit") {
+        for (int i = 0; i <= 4; ++i) ks.push_back(key(len * i / 4, cur.yaw + 90.0 * i, cur.pitch, cur.fov, cur.kind, "linear"));
+    } else if (name == "himmel-vorne") {
+        ks = { key(0, cur.yaw, 85, 120, ViewKind::Auto), key(len, cur.yaw, 0, 110, ViewKind::Auto) };
+    } else if (name == "zoom-rein") {
+        ks = { key(0, cur.yaw, cur.pitch, 150, ViewKind::Auto), key(len, cur.yaw, cur.pitch, 70, ViewKind::Auto) };
+    } else if (name == "zoom-raus") {
+        ks = { key(0, cur.yaw, cur.pitch, 70, ViewKind::Auto), key(len, cur.yaw, cur.pitch, 150, ViewKind::Auto) };
+    } else if (name == "selfie") {
+        ks = { key(0, 180, -10, 110, ViewKind::Auto) };
+    } else if (name == "vorne") {
+        ks = { key(0, 0, 0, 110, ViewKind::Auto) };
+    } else if (name == "hyperlapse") {
+        clip_->speed = 4.0;
+        clip_->stabDefault = false;
+        clip_->stab = StabMode::DirectionLock;
+        syncFromClip();
+        emit changed(true);
+        return;
+    }
+    if (ks.empty()) return;
+    clip_->keyframes = ks;
+    refreshKeyframes();
+    setClipTime(clipTime_);
+    emit changed(true);
+}
+
 Keyframe* ClipPanel::currentKeyframe()
 {
     if (!clip_ || clip_->keyframes.empty()) return nullptr;
@@ -351,7 +426,7 @@ void ClipPanel::applyView(bool finished)
     k->pitch = pitch_->value();
     k->roll = roll_->value();
     k->fov = fov_->value();
-    k->kind = ViewKind(kind_->currentIndex());
+    k->kind = ViewKind(kind_->currentData().toInt());
     yawL_->setText(QString("%1°").arg(k->yaw, 0, 'f', 0));
     pitchL_->setText(QString("%1°").arg(k->pitch, 0, 'f', 0));
     rollL_->setText(QString("%1°").arg(k->roll, 0, 'f', 0));

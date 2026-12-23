@@ -34,7 +34,7 @@ private:
     std::string renderer_;
 };
 
-enum class Projection { Flat, Equirect, Fisheye, Stereographic };
+enum class Projection { Flat, Equirect, Fisheye, Stereographic, Panini, Cylindrical };
 /// Quellen mit einer Spur: fertiges Rundumbild (Equirect) oder flaches Video.
 enum class SingleKind { Equirect, Flat };
 

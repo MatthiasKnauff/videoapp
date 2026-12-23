@@ -187,6 +187,19 @@ void main() {
     if (th > 3.14159265) { fragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
     vec2 dir = r > 1e-6 ? q / r : vec2(0.0);
     dView = vec3(sin(th) * dir.x, sin(th) * dir.y, cos(th));
+  } else if (uProj == 4) {
+    // Panini (d = 1): weit, senkrechte Linien bleiben gerade; Rand horizontal = uFov/2
+    float sc = 2.0 * tan(uFov * 0.25);
+    float x = ndc.x * sc, y = ndc.y / uAspect * sc;
+    float phi = 2.0 * atan(x * 0.5);
+    float S = 2.0 / (1.0 + cos(phi));
+    float th = atan(y / S);
+    dView = vec3(cos(th) * sin(phi), sin(th), cos(th) * cos(phi));
+  } else if (uProj == 5) {
+    // zylindrisch: waagerecht winkeltreu, senkrecht geradlinig
+    float phi = ndc.x * uFov * 0.5;
+    float th = atan(ndc.y / uAspect * uFov * 0.5);
+    dView = vec3(cos(th) * sin(phi), sin(th), cos(th) * cos(phi));
   } else {
     dView = normalize(vec3(ndc.x * uTanHalf.x, ndc.y * uTanHalf.y, 1.0));
   }
@@ -768,8 +781,11 @@ bool Stitcher::render(const View& view, const ColorSettings& cs, int targetFbo)
     if (view.projection == Projection::Equirect) proj = 1;
     else if (view.projection == Projection::Fisheye) proj = 2;
     else if (view.projection == Projection::Stereographic) proj = 3;
+    else if (view.projection == Projection::Panini) proj = 4;
+    else if (view.projection == Projection::Cylindrical) proj = 5;
     glUniform1i(U("uProj"), proj);
-    double hf = std::clamp(view.hfovDeg, 1.0, view.projection == Projection::Flat ? 160.0 : 360.0);
+    double maxFov = view.projection == Projection::Flat ? 160.0 : (view.projection == Projection::Panini ? 250.0 : 360.0);
+    double hf = std::clamp(view.hfovDeg, 1.0, maxFov);
     double th = std::tan(hf * D2R / 2);
     glUniform2f(U("uTanHalf"), float(th), float(th * h / std::max(1, w)));
     glUniform1f(U("uFov"), float(hf * D2R));

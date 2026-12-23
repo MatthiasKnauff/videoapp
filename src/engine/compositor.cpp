@@ -310,12 +310,15 @@ bool Compositor::renderSourceInto(Target& t, const std::shared_ptr<Source>& src,
     render::View v;
     v.width = outW_;
     v.height = outH_;
-    v.hfovDeg = hfovForLongEdge(view.fov, outW_, outH_);
+    ViewKind rk = resolveViewKind(view.kind, view.fov);
+    v.hfovDeg = (rk == ViewKind::Flat || rk == ViewKind::Panini || rk == ViewKind::Cylindrical) ? hfovForLongEdge(view.fov, outW_, outH_) : view.fov;
     v.mirror = mirror;
-    switch (view.kind) {
+    switch (resolveViewKind(view.kind, view.fov)) {
     case ViewKind::Fisheye: v.projection = render::Projection::Fisheye; break;
     case ViewKind::Stereographic: v.projection = render::Projection::Stereographic; break;
     case ViewKind::Equirect: v.projection = render::Projection::Equirect; break;
+    case ViewKind::Panini: v.projection = render::Projection::Panini; break;
+    case ViewKind::Cylindrical: v.projection = render::Projection::Cylindrical; break;
     default: v.projection = render::Projection::Flat;
     }
     const Adjust& adj = src->item.adjust;
