@@ -34,6 +34,7 @@ signals:
 private:
     void build();
     Keyframe* currentKeyframe();
+    Keyframe* ensureKeyframeAt(double t);
     void applyView(bool finished);
     void applyTemplate(const QString& name);
     void refreshKeyframes();

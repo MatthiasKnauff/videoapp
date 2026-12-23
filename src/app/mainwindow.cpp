@@ -248,32 +248,8 @@ void MainWindow::buildUi()
         projectChanged(done);
     });
     connect(viewer_, &Viewer::dragged, this, [this](double dy, double dp) {
-        Clip* c = currentClip();
-        bool inClip = c && mode_ == Mode::Clip && time_ >= c->start && time_ <= c->end;
-        if (mode_ == Mode::Film) {
-            // im Film: Clip unter dem Abspielkopf
-            int idx = currentClipIndex();
-            c = idx >= 0 ? &project_.clips[size_t(idx)] : nullptr;
-            inClip = c != nullptr;
-        }
-        if (inClip) {
-            double ct = mode_ == Mode::Film ? time_ - project_.clipFilmStart(size_t(currentClipIndex())) : c->outAtSrc(time_ - c->start);
-            ViewState v = c->viewAtClipTime(ct);
-            // Keyframe an dieser Zeit anpassen bzw. anlegen
-            Keyframe* k = nullptr;
-            for (Keyframe& e : c->keyframes)
-                if (std::abs(e.t - ct) < 0.05) k = &e;
-            if (!k && c->keyframes.size() == 1) k = &c->keyframes[0];
-            if (!k) {
-                Keyframe nk;
-                nk.t = ct;
-                nk.yaw = v.yaw; nk.pitch = v.pitch; nk.roll = v.roll; nk.fov = v.fov; nk.kind = v.kind;
-                c->keyframes.push_back(nk);
-                std::sort(c->keyframes.begin(), c->keyframes.end(), [](const Keyframe& a, const Keyframe& b) { return a.t < b.t; });
-                for (Keyframe& e : c->keyframes)
-                    if (std::abs(e.t - ct) < 0.05) k = &e;
-            }
-            if (!k) return;
+        double ct = 0;
+        if (Keyframe* k = editableKeyframe(ct)) {
             k->yaw = std::fmod(k->yaw + dy + 540.0, 360.0) - 180.0;
             k->pitch = std::clamp(k->pitch + dp, -90.0, 90.0);
             clipPanel_->setClipTime(ct);
@@ -286,20 +262,8 @@ void MainWindow::buildUi()
         }
     });
     connect(viewer_, &Viewer::wheelFov, this, [this](double factor) {
-        Clip* c = currentClip();
-        bool inClip = c && mode_ == Mode::Clip && time_ >= c->start && time_ <= c->end;
-        if (mode_ == Mode::Film) {
-            int idx = currentClipIndex();
-            c = idx >= 0 ? &project_.clips[size_t(idx)] : nullptr;
-            inClip = c != nullptr;
-        }
-        if (inClip) {
-            double ct = mode_ == Mode::Film ? time_ - project_.clipFilmStart(size_t(currentClipIndex())) : c->outAtSrc(time_ - c->start);
-            Keyframe* k = nullptr;
-            for (Keyframe& e : c->keyframes)
-                if (std::abs(e.t - ct) < 0.05) k = &e;
-            if (!k && c->keyframes.size() == 1) k = &c->keyframes[0];
-            if (!k) return;
+        double ct = 0;
+        if (Keyframe* k = editableKeyframe(ct)) {
             k->fov = std::clamp(k->fov * factor, 30.0, k->kind == ViewKind::Flat ? 150.0 : 360.0);
             if (k->kind == ViewKind::Flat && k->fov > 100) k->kind = ViewKind::Auto; // über 100°: Projektion automatisch
             clipPanel_->setClipTime(ct);
@@ -631,6 +595,35 @@ void MainWindow::selectClip(const QString& id, bool seekToClip)
     clipPanel_->setClip(&project_, c, ct);
     render();
     updateTimeLabel();
+}
+
+Keyframe* MainWindow::editableKeyframe(double& clipTime)
+{
+    // Clip, dessen Blick gerade bearbeitet wird: Clip-Ansicht = gewählter Clip, wenn der Abspielkopf darin steht;
+    // Film-Ansicht = Clip unter dem Abspielkopf. Keyframe an der aktuellen Zeit (±0,05 s), sonst neu angelegt.
+    Clip* c = nullptr;
+    if (mode_ == Mode::Film) {
+        int idx = currentClipIndex();
+        if (idx < 0) return nullptr;
+        c = &project_.clips[size_t(idx)];
+        clipTime = time_ - project_.clipFilmStart(size_t(idx));
+    } else {
+        c = currentClip();
+        if (!c || time_ < c->start || time_ > c->end) return nullptr;
+        clipTime = c->outAtSrc(time_ - c->start);
+    }
+    for (Keyframe& e : c->keyframes)
+        if (std::abs(e.t - clipTime) < 0.05) return &e;
+    if (c->keyframes.size() == 1) return &c->keyframes[0];
+    ViewState v = c->viewAtClipTime(clipTime);
+    Keyframe nk;
+    nk.t = clipTime;
+    nk.yaw = v.yaw; nk.pitch = v.pitch; nk.roll = v.roll; nk.fov = v.fov; nk.kind = v.kind;
+    c->keyframes.push_back(nk);
+    std::sort(c->keyframes.begin(), c->keyframes.end(), [](const Keyframe& a, const Keyframe& b) { return a.t < b.t; });
+    for (Keyframe& e : c->keyframes)
+        if (std::abs(e.t - clipTime) < 0.05) return &e;
+    return nullptr;
 }
 
 Clip* MainWindow::currentClip()

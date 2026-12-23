@@ -209,20 +209,7 @@ void ClipPanel::build()
         emit changed(true);
     });
     connect(addKey_, &QPushButton::clicked, this, [this] {
-        if (!clip_) return;
-        ViewState v = clip_->viewAtClipTime(clipTime_);
-        Keyframe k;
-        k.t = clipTime_;
-        k.yaw = v.yaw;
-        k.pitch = v.pitch;
-        k.roll = v.roll;
-        k.fov = v.fov;
-        k.kind = v.kind;
-        // vorhandenen an (fast) gleicher Zeit ersetzen
-        auto it = std::find_if(clip_->keyframes.begin(), clip_->keyframes.end(), [&](const Keyframe& e) { return std::abs(e.t - k.t) < 0.05; });
-        if (it != clip_->keyframes.end()) *it = k;
-        else clip_->keyframes.push_back(k);
-        std::sort(clip_->keyframes.begin(), clip_->keyframes.end(), [](const Keyframe& a, const Keyframe& b) { return a.t < b.t; });
+        if (!clip_ || !ensureKeyframeAt(clipTime_)) return;
         refreshKeyframes();
         emit changed(true);
     });
@@ -495,23 +482,33 @@ Keyframe* ClipPanel::currentKeyframe()
     return nullptr;
 }
 
+Keyframe* ClipPanel::ensureKeyframeAt(double t)
+{
+    // Keyframe an Zeit t (±0,05 s) liefern, sonst mit dem dort interpolierten Blick neu anlegen
+    if (!clip_) return nullptr;
+    for (Keyframe& k : clip_->keyframes)
+        if (std::abs(k.t - t) < 0.05) return &k;
+    ViewState v = clip_->viewAtClipTime(t);
+    Keyframe nk;
+    nk.t = t;
+    nk.yaw = v.yaw;
+    nk.pitch = v.pitch;
+    nk.roll = v.roll;
+    nk.fov = v.fov;
+    nk.kind = v.kind;
+    clip_->keyframes.push_back(nk);
+    std::sort(clip_->keyframes.begin(), clip_->keyframes.end(), [](const Keyframe& a, const Keyframe& b) { return a.t < b.t; });
+    for (Keyframe& k : clip_->keyframes)
+        if (std::abs(k.t - t) < 0.05) return &k;
+    return nullptr;
+}
+
 void ClipPanel::applyView(bool finished)
 {
     if (syncing_ || !clip_) return;
     Keyframe* k = currentKeyframe();
     if (!k) {
-        // zwischen Keyframes: neuen Keyframe an dieser Zeit anlegen
-        ViewState v = clip_->viewAtClipTime(clipTime_);
-        Keyframe nk;
-        nk.t = clipTime_;
-        nk.yaw = v.yaw;
-        nk.pitch = v.pitch;
-        nk.roll = v.roll;
-        nk.fov = v.fov;
-        nk.kind = v.kind;
-        clip_->keyframes.push_back(nk);
-        std::sort(clip_->keyframes.begin(), clip_->keyframes.end(), [](const Keyframe& a, const Keyframe& b) { return a.t < b.t; });
-        k = currentKeyframe();
+        k = ensureKeyframeAt(clipTime_); // zwischen Keyframes: neuen anlegen
         refreshKeyframes();
     }
     if (!k) return;

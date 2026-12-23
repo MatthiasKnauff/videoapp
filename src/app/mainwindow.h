@@ -79,6 +79,7 @@ private:
     void stitchNextThumbnail();
     void showExport();
     Clip* currentClip();
+    Keyframe* editableKeyframe(double& clipTime);
     int currentClipIndex() const;      // Film-Ansicht: Clip unter dem Abspielkopf; Clip-Ansicht: gewählter Clip
     int indexOfClip(const QString& id) const;
     ViewState& freeView(const QString& mediaId);
