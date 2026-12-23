@@ -990,13 +990,17 @@ void Stitcher::findSeam(GLint uProbeLoc)
     glReadPixels(0, 0, kCutPhi, kCutDel, GL_RGBA, GL_FLOAT, px.data());
     // Kosten je (Azimut, Verschiebung); ungültig = teuer; leichte Bevorzugung der Mitte
     const int P = kCutPhi, D = kCutDel, mid = D / 2;
+    // Kosten: Bildunterschied + leichte Bevorzugung der Mitte + Beharrung auf dem vorigen Verlauf (kein Flackern)
+    const double stepRad = 2.0 * kCutMaxDeg * D2R / (D - 1);
     std::vector<float> cost(size_t(P) * D);
-    for (int x = 0; x < P; ++x)
+    for (int x = 0; x < P; ++x) {
+        double prevY = shiftValid_ && shift_.size() == size_t(P) ? mid + shift_[size_t(x)] / stepRad : mid;
         for (int y = 0; y < D; ++y) {
             const float* p = &px[(size_t(y) * P + x) * 4];
             float c = p[1] > 0.5f ? std::min(p[0], 4.0f) : 4.0f;
-            cost[size_t(x) * D + y] = c + 0.004f * std::abs(y - mid);
+            cost[size_t(x) * D + y] = c + 0.004f * std::abs(y - mid) + 0.02f * float(std::abs(y - prevY));
         }
+    }
     auto path = dpPath(cost, P, D, 0.06f);
     std::vector<float> sh((size_t)P);
     for (int x = 0; x < P; ++x) sh[size_t(x)] = float((path[size_t(x)] - mid) * (2.0 * kCutMaxDeg * D2R) / (D - 1));
@@ -1004,6 +1008,9 @@ void Stitcher::findSeam(GLint uProbeLoc)
         shift_ = sh;
         shiftValid_ = true;
     } else {
+        double jump = 0;
+        for (int x = 0; x < P; ++x) jump += std::abs(sh[size_t(x)] - shift_[size_t(x)]);
+        if (std::getenv("VA_DEBUG_SEAM")) std::fprintf(stderr, "Nahtsuche: mittlere Änderung %.2f° je Azimut\n", jump / P * R2D);
         for (int x = 0; x < P; ++x) shift_[size_t(x)] = 0.6f * shift_[size_t(x)] + 0.4f * sh[size_t(x)];
     }
     glActiveTexture(GL_TEXTURE10);
@@ -1027,12 +1034,14 @@ void Stitcher::findFlow(GLint uProbeLoc)
     const double stepDeg = (kFlowMaxDeg - kFlowMinDeg) / (D - 1);
     const int y0 = int(std::lround(-kFlowMinDeg / stepDeg));
     std::vector<float> cost(size_t(P) * D);
-    for (int x = 0; x < P; ++x)
+    for (int x = 0; x < P; ++x) {
+        double prevY = dispValid_ && disp_.size() == size_t(P) ? (disp_[size_t(x)] * R2D - kFlowMinDeg) / stepDeg : y0;
         for (int y = 0; y < D; ++y) {
             const float* p = &px[(size_t(y) * P + x) * 4];
             float c = p[1] > 0.5f ? std::min(p[0], 4.0f) : 4.0f;
-            cost[size_t(x) * D + y] = c + 0.006f * std::abs(y - y0);
+            cost[size_t(x) * D + y] = c + 0.006f * std::abs(y - y0) + 0.02f * float(std::abs(y - prevY));
         }
+    }
     auto path = dpPath(cost, P, D, 0.05f);
     std::vector<float> dv((size_t)P);
     for (int x = 0; x < P; ++x) dv[size_t(x)] = float((kFlowMinDeg + path[size_t(x)] * stepDeg) * D2R);
@@ -1040,6 +1049,9 @@ void Stitcher::findFlow(GLint uProbeLoc)
         disp_ = dv;
         dispValid_ = true;
     } else {
+        double jump = 0;
+        for (int x = 0; x < P; ++x) jump += std::abs(dv[size_t(x)] - disp_[size_t(x)]);
+        if (std::getenv("VA_DEBUG_SEAM")) std::fprintf(stderr, "Parallaxe: mittlere Änderung %.2f° je Azimut\n", jump / P * R2D);
         for (int x = 0; x < P; ++x) disp_[size_t(x)] = 0.6f * disp_[size_t(x)] + 0.4f * dv[size_t(x)];
     }
     glActiveTexture(GL_TEXTURE11);
