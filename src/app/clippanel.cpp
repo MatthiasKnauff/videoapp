@@ -50,6 +50,7 @@ void ClipPanel::build()
     auto* gView = new QGroupBox("Blick");
     auto* fv = new QFormLayout(gView);
     kind_ = new QComboBox;
+    kind_->setToolTip("Projektion des Ausschnitts: Automatisch wählt nach Sichtfeld (bis 100° linear, bis 170° Dewarp, darüber Kleiner Planet)");
     kind_->addItem("Automatisch (nach Sichtfeld)", int(ViewKind::Auto));
     kind_->addItem("Linear (geradlinig)", int(ViewKind::Flat));
     kind_->addItem("Dewarp / UltraWide (Panini)", int(ViewKind::Panini));
@@ -59,6 +60,7 @@ void ClipPanel::build()
     kind_->addItem("Rundumbild 360°", int(ViewKind::Equirect));
     fv->addRow("Art", kind_);
     templates_ = new QComboBox;
+    templates_->setToolTip("Setzt die Keyframes (bzw. Tempo) des Clips auf eine fertige Bewegung – danach frei anpassbar");
     templates_->addItem("Bewegungsvorlage wählen …", "");
     templates_->addItem("Kleiner Planet → Normal", "planet-normal");
     templates_->addItem("Normal → Kleiner Planet", "normal-planet");
@@ -108,6 +110,7 @@ void ClipPanel::build()
     connect(trackBtn, &QPushButton::clicked, this, &ClipPanel::trackRequested);
     auto* ef = new QFormLayout;
     easing_ = new QComboBox;
+    easing_->setToolTip("Wie der Blick zum nächsten Keyframe läuft: weich (beschleunigt/bremst), linear (gleichmäßig), halten (springt am Ende)");
     easing_->addItems({ "weich", "linear", "halten" });
     ef->addRow("Übergang zum nächsten", easing_);
     kl->addLayout(ef);
@@ -117,12 +120,14 @@ void ClipPanel::build()
     auto* gPlay = new QGroupBox("Wiedergabe");
     auto* fp = new QFormLayout(gPlay);
     speed_ = new QComboBox;
+    speed_->setToolTip("Festes Tempo des Clips (Zeitlupe/Zeitraffer); mit Tempo-Rampe darunter gleitend");
     for (double v : { 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 8.0 }) speed_->addItem(QString("%1×").arg(v), v);
     speed_->addItem("Rückwärts 1×", -1.0);
     fp->addRow("Tempo", speed_);
     // Tempo-Rampe: Stützstellen in der Quellzeit, dazwischen gleitend
     rampList_ = new QListWidget;
     rampList_->setMaximumHeight(70);
+    rampList_->setToolTip("Stützstellen in der Quellzeit; dazwischen ändert sich das Tempo gleitend (Speed Ramp)");
     fp->addRow("Tempo-Rampe", rampList_);
     auto* rrow = new QWidget;
     auto* rh = new QHBoxLayout(rrow);

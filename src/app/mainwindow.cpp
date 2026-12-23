@@ -329,6 +329,9 @@ void MainWindow::buildToolbar()
     actUndo_ = tb->addAction("↶", this, &MainWindow::undo);
     actUndo_->setShortcut(QKeySequence::Undo);
     actUndo_->setToolTip("Rückgängig (Strg+Z)");
+    actNew->setToolTip("Neues Projekt (Strg+N)");
+    actOpen->setToolTip("Projekt öffnen (Strg+O)");
+    actSave_->setToolTip("Projekt speichern (Strg+S)");
     actRedo_ = tb->addAction("↷", this, &MainWindow::redo);
     actRedo_->setShortcut(QKeySequence::Redo);
     actRedo_->setToolTip("Wiederholen (Strg+Y)");
@@ -363,6 +366,7 @@ void MainWindow::buildToolbar()
 
     tb->addWidget(new QLabel(" Format: "));
     aspect_ = new QComboBox;
+    aspect_->setToolTip("Seitenverhältnis von Vorschau und fertigem Film (Hochformat ist Standard; der Blickwinkel gilt für die lange Kante)");
     aspect_->addItem("Hochformat 9:16", "9:16");
     aspect_->addItem("Hochformat 4:5", "4:5");
     aspect_->addItem("Quadrat 1:1", "1:1");
@@ -377,6 +381,10 @@ void MainWindow::buildToolbar()
     });
     tb->addWidget(new QLabel(" Stabilisierung: "));
     stab_ = new QComboBox;
+    stab_->setToolTip("Stabilisierung aus den Lagedaten der Kamera (Projektstandard; je Clip änderbar).\n"
+                      "Horizont gerade, Richtung folgt: wie FlowState – Horizont bleibt waagerecht, der Blick folgt sanft der Bewegungsrichtung.\n"
+                      "Richtung fest: Blick bleibt auf eine Himmelsrichtung fixiert (Hyperlapse).\n"
+                      "Nur Horizont: nur Rollen/Neigen ausgleichen.");
     stab_->addItem("Horizont gerade, Richtung folgt", stabModeName(StabMode::HorizonFollow));
     stab_->addItem("Richtung fest", stabModeName(StabMode::DirectionLock));
     stab_->addItem("Nur Horizont", stabModeName(StabMode::HorizonOnly));
@@ -399,6 +407,7 @@ void MainWindow::buildToolbar()
     });
     tb->addWidget(new QLabel(" Übergang: "));
     transition_ = new QComboBox;
+    transition_->setToolTip("Standard-Übergang für neue Clips (je Clip in den Clip-Einstellungen änderbar)");
     const char* names[] = { "keiner", "ueberblenden", "schwarz", "weiss", "wischen-rechts", "zoom", "kreis", "schwenk" };
     const char* labels[] = { "Keiner", "Überblenden", "Über Schwarz", "Über Weiß", "Wischen", "Zoom", "Kreis", "Schwenk" };
     for (int i = 0; i < 8; ++i) transition_->addItem(labels[i], names[i]);
@@ -412,6 +421,7 @@ void MainWindow::buildToolbar()
     auto* viewGroup = new QActionGroup(this);
     auto* clipBtn = new QToolButton;
     clipBtn->setText("Clip");
+    clipBtn->setToolTip("Clip setzen, teilen, verschieben, löschen; Auto-Schnitt");
     clipBtn->setPopupMode(QToolButton::InstantPopup);
     auto* clipMenu = new QMenu(clipBtn);
     clipMenu->addAction("Clip am Abspielkopf setzen (C)", this, [this] { if (mode_ == Mode::Clip && !mediaId_.isEmpty()) clickCut(time_); });
@@ -428,12 +438,15 @@ void MainWindow::buildToolbar()
     actFilmView_ = tb->addAction("Film-Ansicht", this, [this] { setMode(Mode::Film); });
     actClipView_->setCheckable(true);
     actFilmView_->setCheckable(true);
+    actClipView_->setToolTip("Eine Datei mit ihren Clips: Klick in die Zeitleiste setzt einen Clip (Tab wechselt)");
+    actFilmView_->setToolTip("Alle Clips nacheinander mit Übergängen und Musik – so wird exportiert (Tab wechselt)");
     actClipView_->setChecked(true);
     viewGroup->addAction(actClipView_);
     viewGroup->addAction(actFilmView_);
     tb->addSeparator();
     auto* musicBtn = new QToolButton;
     musicBtn->setText("Musik");
+    musicBtn->setToolTip("Freie Musik suchen (Openverse, Jamendo) oder eigene Datei; Beats werden erkannt");
     musicBtn->setPopupMode(QToolButton::InstantPopup);
     auto* musicMenu = new QMenu(musicBtn);
     musicMenu->addAction("Musik wählen …", this, &MainWindow::chooseMusic);
@@ -498,6 +511,7 @@ void MainWindow::buildToolbar()
     });
     auto* exp = tb->addAction("Exportieren …", this, &MainWindow::showExport);
     exp->setShortcut(QKeySequence("Ctrl+E"));
+    exp->setToolTip("Film als MP4 exportieren – HLG/PQ/Dolby Vision/SDR, bis 4K (Strg+E)");
 }
 
 double MainWindow::aspectRatio() const
