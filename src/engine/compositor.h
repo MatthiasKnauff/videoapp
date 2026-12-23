@@ -72,6 +72,7 @@ public:
     bool readPixels16(std::vector<uint16_t>& rgb);
     bool readPixels8(std::vector<uint8_t>& rgb);
     GLuint outputTexture() const { return outTex_; }
+    GLuint outputFbo() const { return outFbo_; }
     int outputWidth() const { return outW_; }
     int outputHeight() const { return outH_; }
     /// Quelle (geladen) zu einem Medium
@@ -86,9 +87,10 @@ private:
     };
     bool ensureTarget(Target& t, int w, int h);
     bool renderInto(Target& t, const Clip& clip, double clipTime, std::string* error);
-    bool renderSourceInto(Target& t, const std::shared_ptr<Source>& src, double srcTime, const ViewState& view, bool stab, StabMode mode, const ColorAdjust& ca, bool mirror, double stabSmooth, std::string* error);
+    bool renderSourceInto(Target& t, const std::shared_ptr<Source>& src, double srcTime, const ViewState& view, const Stabilizer* stab, const ColorAdjust& ca, bool mirror, std::string* error);
     bool blend(const Target& a, const Target& b, double progress, const QString& type);
-    bool prepareStab(const Clip& clip, const std::shared_ptr<Source>& src);
+    /// Stabilisierer (vorbereitet über [t0, t1]) aus dem Cache; nullptr, wenn nicht stabilisierbar/aus.
+    const Stabilizer* stabFor(const QString& key, const std::shared_ptr<Source>& src, StabMode mode, double smooth, double t0, double t1);
     render::Stitcher& stitcherFor(const std::shared_ptr<Source>& src, const ClipPlayer& pl);
 
     const Project* project_ = nullptr;

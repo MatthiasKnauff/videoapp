@@ -1,0 +1,960 @@
+#include "mainwindow.h"
+#include <QAction>
+#include <QActionGroup>
+#include <QApplication>
+#include <QButtonGroup>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QDateTime>
+#include <QDockWidget>
+#include <QDoubleSpinBox>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QSettings>
+#include <QSlider>
+#include <QSplitter>
+#include <QStatusBar>
+#include <QToolBar>
+#include <QToolButton>
+#include <QVBoxLayout>
+#include <cmath>
+#include "clippanel.h"
+#include "engine/exporter.h"
+#include "engine/source.h"
+#include "exportdialog.h"
+#include "timeline.h"
+#include "viewer.h"
+
+namespace va::app {
+
+static QString fmtTime(double s)
+{
+    if (s < 0) s = 0;
+    int m = int(s / 60);
+    double r = s - m * 60;
+    return QString("%1:%2").arg(m, 2, 10, QChar('0')).arg(r, 4, 'f', 1, QChar('0'));
+}
+
+MainWindow::MainWindow(QWidget* parent)
+    : QMainWindow(parent)
+{
+    setWindowTitle("Video-App");
+    setAcceptDrops(true);
+    cacheDir_ = engine::defaultCacheDir();
+    importer_ = new Importer(this);
+    importer_->setCacheDir(cacheDir_);
+    buildUi();
+    buildToolbar();
+    applyProjectToUi();
+    QSettings st;
+    if (!restoreGeometry(st.value("win/geometry").toByteArray())) resize(1500, 950);
+    restoreState(st.value("win/state").toByteArray());
+    timer_.setTimerType(Qt::PreciseTimer);
+    connect(&timer_, &QTimer::timeout, this, &MainWindow::tick);
+    lastSnapshot_ = QJsonDocument(project_.toJson()).toJson(QJsonDocument::Compact);
+
+    connect(importer_, &Importer::inspected, this, [this](const MediaItem& m) {
+        // Datei schon im Projekt? (gleicher Pfad) → ersetzen
+        for (auto& e : project_.media)
+            if (e.path == m.path) {
+                QString id = e.id;
+                e = m;
+                e.id = id;
+                refreshMediaList();
+                return;
+            }
+        project_.media.push_back(m);
+        importProgress_[m.id] = 0;
+        refreshMediaList();
+        if (mediaId_.isEmpty()) selectMedia(m.id);
+        projectChanged(true);
+    });
+    connect(importer_, &Importer::progress, this, [this](const QString& id, double f, const QString& t) {
+        importProgress_[id] = f;
+        status_->setText(QString("Vorschau wird erzeugt … %1 % %2").arg(int(f * 100)).arg(t));
+        refreshMediaList();
+    });
+    connect(importer_, &Importer::proxyReady, this, [this](const QString& id, const QString& path) {
+        importProgress_.remove(id);
+        if (MediaItem* m = project_.mediaById(id)) m->proxyPath = path;
+        refreshMediaList();
+        viewer_->setProject(&project_, cacheDir_);
+        render();
+    });
+    connect(importer_, &Importer::thumbnailsReady, this, [this](const Thumbnails& th) {
+        timeline_->setThumbnails(th);
+        if (!th.images.isEmpty())
+            for (int i = 0; i < mediaList_->count(); ++i)
+                if (mediaList_->item(i)->data(Qt::UserRole).toString() == th.mediaId) mediaList_->item(i)->setIcon(QIcon(QPixmap::fromImage(th.images[th.images.size() / 2])));
+    });
+    connect(importer_, &Importer::failed, this, [this](const QString& path, const QString& err) {
+        status_->setText("Import fehlgeschlagen: " + QFileInfo(path).fileName() + " – " + err);
+    });
+    connect(importer_, &Importer::queueEmpty, this, [this] { status_->setText("Bereit."); });
+}
+
+MainWindow::~MainWindow() = default;
+
+void MainWindow::buildUi()
+{
+    auto* central = new QWidget;
+    auto* v = new QVBoxLayout(central);
+    v->setContentsMargins(4, 4, 4, 4);
+    v->setSpacing(4);
+    auto* split = new QSplitter(Qt::Vertical);
+
+    // Vorschau + Transport
+    auto* top = new QWidget;
+    auto* tl = new QVBoxLayout(top);
+    tl->setContentsMargins(0, 0, 0, 0);
+    viewer_ = new Viewer;
+    tl->addWidget(viewer_, 1);
+    auto* tr = new QHBoxLayout;
+    playBtn_ = new QToolButton;
+    playBtn_->setText("▶ Abspielen");
+    playBtn_->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    playBtn_->setShortcut(Qt::Key_Space);
+    tr->addWidget(playBtn_);
+    timeLabel_ = new QLabel("00:00,0 / 00:00,0");
+    timeLabel_->setStyleSheet("font-family: monospace;");
+    tr->addWidget(timeLabel_);
+    tr->addStretch(1);
+    auto* hint = new QLabel("Ziehen im Bild = Blickrichtung · Mausrad = Sichtfeld · Klick auf die Zeitleiste = Clip setzen");
+    hint->setStyleSheet("color:#777;");
+    tr->addWidget(hint);
+    tr->addWidget(new QLabel("Zoom"));
+    zoom_ = new QSlider(Qt::Horizontal);
+    zoom_->setRange(10, 600);
+    zoom_->setValue(10);
+    zoom_->setFixedWidth(120);
+    tr->addWidget(zoom_);
+    tl->addLayout(tr);
+    split->addWidget(top);
+
+    timeline_ = new Timeline;
+    split->addWidget(timeline_);
+    split->setStretchFactor(0, 1);
+    split->setStretchFactor(1, 0);
+    v->addWidget(split, 1);
+    setCentralWidget(central);
+
+    // Medien links
+    auto* mediaDock = new QDockWidget("Dateien", this);
+    mediaDock->setObjectName("dockMedia");
+    mediaDock->setFeatures(QDockWidget::DockWidgetMovable);
+    auto* mw = new QWidget;
+    auto* ml = new QVBoxLayout(mw);
+    ml->setContentsMargins(4, 4, 4, 4);
+    auto* importBtn = new QPushButton("Videos importieren …");
+    ml->addWidget(importBtn);
+    auto* drop = new QLabel("… oder Dateien hierher ziehen\n(.insv, .osv, .mp4, .mov)");
+    drop->setAlignment(Qt::AlignCenter);
+    drop->setStyleSheet("color:#888; border:1px dashed #bbb; border-radius:6px; padding:10px;");
+    ml->addWidget(drop);
+    mw->setMinimumWidth(220);
+    mediaList_ = new QListWidget;
+    mediaList_->setIconSize(QSize(64, 64));
+    mediaList_->setSpacing(2);
+    mediaList_->setContextMenuPolicy(Qt::ActionsContextMenu);
+    auto* actRemove = new QAction("Aus dem Projekt entfernen", mediaList_);
+    mediaList_->addAction(actRemove);
+    ml->addWidget(mediaList_, 1);
+    mediaDock->setWidget(mw);
+    addDockWidget(Qt::LeftDockWidgetArea, mediaDock);
+
+    // Clip rechts
+    auto* clipDock = new QDockWidget("Clip", this);
+    clipDock->setObjectName("dockClip");
+    clipDock->setFeatures(QDockWidget::DockWidgetMovable);
+    clipPanel_ = new ClipPanel;
+    clipPanel_->setMinimumWidth(320);
+    clipDock->setWidget(clipPanel_);
+    addDockWidget(Qt::RightDockWidgetArea, clipDock);
+    resizeDocks({ mediaDock, clipDock }, { 230, 300 }, Qt::Horizontal);
+
+    status_ = new QLabel("Bereit.");
+    statusBar()->addWidget(status_, 1);
+
+    // Verbindungen
+    connect(importBtn, &QPushButton::clicked, this, [this] {
+        QSettings st;
+        QStringList files = QFileDialog::getOpenFileNames(this, "Videos importieren", st.value("import/dir").toString(), "Videos (*.insv *.osv *.mp4 *.mov *.MP4 *.MOV *.INSV *.OSV);;Alle Dateien (*)");
+        if (files.isEmpty()) return;
+        st.setValue("import/dir", QFileInfo(files[0]).absolutePath());
+        importFiles(files);
+    });
+    connect(mediaList_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* cur, QListWidgetItem*) {
+        if (cur) selectMedia(cur->data(Qt::UserRole).toString());
+    });
+    connect(actRemove, &QAction::triggered, this, [this] {
+        if (auto* it = mediaList_->currentItem()) removeMedia(it->data(Qt::UserRole).toString());
+    });
+    connect(playBtn_, &QToolButton::clicked, this, [this] { play(!playing_); });
+    connect(zoom_, &QSlider::valueChanged, this, [this](int v) { timeline_->setZoom(v / 10.0); });
+    connect(timeline_, &Timeline::zoomChanged, this, [this](double z) {
+        QSignalBlocker b(zoom_);
+        zoom_->setValue(int(z * 10));
+    });
+    connect(timeline_, &Timeline::seekRequested, this, [this](double t) {
+        play(false);
+        seek(t);
+    });
+    connect(timeline_, &Timeline::clickCut, this, &MainWindow::clickCut);
+    connect(timeline_, &Timeline::clipSelected, this, [this](const QString& id) { selectClip(id, false); });
+    connect(timeline_, &Timeline::clipEdgesChanged, this, [this](const QString& id, double s, double e, bool done) {
+        Clip* c = project_.clipById(id);
+        if (!c) return;
+        c->start = s;
+        c->end = e;
+        for (Keyframe& k : c->keyframes) k.t = std::clamp(k.t, 0.0, c->outLength());
+        projectChanged(done);
+    });
+    connect(viewer_, &Viewer::dragged, this, [this](double dy, double dp) {
+        Clip* c = currentClip();
+        bool inClip = c && mode_ == Mode::Clip && time_ >= c->start && time_ <= c->end;
+        if (mode_ == Mode::Film) {
+            // im Film: Clip unter dem Abspielkopf
+            int idx = currentClipIndex();
+            c = idx >= 0 ? &project_.clips[size_t(idx)] : nullptr;
+            inClip = c != nullptr;
+        }
+        if (inClip) {
+            double ct = mode_ == Mode::Film ? time_ - project_.clipFilmStart(size_t(currentClipIndex())) : (time_ - c->start) / std::max(0.01, std::abs(c->speed));
+            ViewState v = c->viewAtClipTime(ct);
+            // Keyframe an dieser Zeit anpassen bzw. anlegen
+            Keyframe* k = nullptr;
+            for (Keyframe& e : c->keyframes)
+                if (std::abs(e.t - ct) < 0.05) k = &e;
+            if (!k && c->keyframes.size() == 1) k = &c->keyframes[0];
+            if (!k) {
+                Keyframe nk;
+                nk.t = ct;
+                nk.yaw = v.yaw; nk.pitch = v.pitch; nk.roll = v.roll; nk.fov = v.fov; nk.kind = v.kind;
+                c->keyframes.push_back(nk);
+                std::sort(c->keyframes.begin(), c->keyframes.end(), [](const Keyframe& a, const Keyframe& b) { return a.t < b.t; });
+                for (Keyframe& e : c->keyframes)
+                    if (std::abs(e.t - ct) < 0.05) k = &e;
+            }
+            if (!k) return;
+            k->yaw = std::fmod(k->yaw + dy + 540.0, 360.0) - 180.0;
+            k->pitch = std::clamp(k->pitch + dp, -90.0, 90.0);
+            clipPanel_->setClipTime(ct);
+            projectChanged(false);
+        } else {
+            ViewState& fv = freeView(mediaId_);
+            fv.yaw = std::fmod(fv.yaw + dy + 540.0, 360.0) - 180.0;
+            fv.pitch = std::clamp(fv.pitch + dp, -90.0, 90.0);
+            render();
+        }
+    });
+    connect(viewer_, &Viewer::wheelFov, this, [this](double factor) {
+        Clip* c = currentClip();
+        bool inClip = c && mode_ == Mode::Clip && time_ >= c->start && time_ <= c->end;
+        if (mode_ == Mode::Film) {
+            int idx = currentClipIndex();
+            c = idx >= 0 ? &project_.clips[size_t(idx)] : nullptr;
+            inClip = c != nullptr;
+        }
+        if (inClip) {
+            double ct = mode_ == Mode::Film ? time_ - project_.clipFilmStart(size_t(currentClipIndex())) : (time_ - c->start) / std::max(0.01, std::abs(c->speed));
+            Keyframe* k = nullptr;
+            for (Keyframe& e : c->keyframes)
+                if (std::abs(e.t - ct) < 0.05) k = &e;
+            if (!k && c->keyframes.size() == 1) k = &c->keyframes[0];
+            if (!k) return;
+            k->fov = std::clamp(k->fov * factor, 30.0, k->kind == ViewKind::Flat ? 150.0 : 360.0);
+            clipPanel_->setClipTime(ct);
+            projectChanged(true);
+        } else {
+            ViewState& fv = freeView(mediaId_);
+            fv.fov = std::clamp(fv.fov * factor, 30.0, 150.0);
+            render();
+        }
+    });
+    connect(clipPanel_, &ClipPanel::changed, this, &MainWindow::projectChanged);
+    connect(clipPanel_, &ClipPanel::deleteRequested, this, [this] { removeClip(clipId_); });
+    connect(clipPanel_, &ClipPanel::keyframeSelected, this, [this](double t) {
+        Clip* c = currentClip();
+        if (!c) return;
+        play(false);
+        if (mode_ == Mode::Film) seek(project_.clipFilmStart(size_t(currentClipIndex())) + t);
+        else seek(c->start + t * std::abs(c->speed));
+    });
+}
+
+void MainWindow::buildToolbar()
+{
+    auto* tb = addToolBar("Haupt");
+    tb->setObjectName("tbMain");
+    tb->setMovable(false);
+    tb->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    auto* actNew = tb->addAction("Neu", this, &MainWindow::newProject);
+    actNew->setShortcut(QKeySequence::New);
+    auto* actOpen = tb->addAction("Öffnen", this, [this] {
+        if (!maybeSave()) return;
+        QSettings st;
+        QString f = QFileDialog::getOpenFileName(this, "Projekt öffnen", st.value("project/dir").toString(), "Video-App-Projekt (*.vaprojekt)");
+        if (!f.isEmpty()) openProject(f);
+    });
+    actOpen->setShortcut(QKeySequence::Open);
+    actSave_ = tb->addAction("Speichern", this, [this] { saveProject(false); });
+    actSave_->setShortcut(QKeySequence::Save);
+    tb->addSeparator();
+    actUndo_ = tb->addAction("↶", this, &MainWindow::undo);
+    actUndo_->setShortcut(QKeySequence::Undo);
+    actUndo_->setToolTip("Rückgängig (Strg+Z)");
+    actRedo_ = tb->addAction("↷", this, &MainWindow::redo);
+    actRedo_->setShortcut(QKeySequence::Redo);
+    actRedo_->setToolTip("Wiederholen (Strg+Y)");
+    tb->addSeparator();
+
+    // Klick-Länge: schnell erreichbar oben
+    tb->addWidget(new QLabel(" Klick-Länge: "));
+    lenGroup_ = new QButtonGroup(this);
+    for (double v : { 2.0, 3.0, 5.0 }) {
+        auto* b = new QToolButton;
+        b->setText(QString("%1 s").arg(v));
+        b->setCheckable(true);
+        b->setProperty("len", v);
+        lenGroup_->addButton(b);
+        tb->addWidget(b);
+    }
+    clipLen_ = new QDoubleSpinBox;
+    clipLen_->setRange(0.5, 60);
+    clipLen_->setSingleStep(0.5);
+    clipLen_->setDecimals(1);
+    clipLen_->setSuffix(" s");
+    clipLen_->setToolTip("Länge eines Clips beim Klick in die Zeitleiste");
+    tb->addWidget(clipLen_);
+    connect(lenGroup_, &QButtonGroup::buttonClicked, this, [this](QAbstractButton* b) { clipLen_->setValue(b->property("len").toDouble()); });
+    connect(clipLen_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        project_.clipLength = v;
+        for (auto* b : lenGroup_->buttons()) b->setChecked(std::abs(b->property("len").toDouble() - v) < 1e-9);
+        QSettings().setValue("default/clipLength", v);
+        timeline_->update();
+    });
+    tb->addSeparator();
+
+    tb->addWidget(new QLabel(" Format: "));
+    aspect_ = new QComboBox;
+    aspect_->addItem("Hochformat 9:16", "9:16");
+    aspect_->addItem("Hochformat 4:5", "4:5");
+    aspect_->addItem("Quadrat 1:1", "1:1");
+    aspect_->addItem("Querformat 16:9", "16:9");
+    aspect_->addItem("Kino 2,35:1", "2.35:1");
+    tb->addWidget(aspect_);
+    connect(aspect_, &QComboBox::currentIndexChanged, this, [this] {
+        project_.exportSettings.aspect = aspect_->currentData().toString();
+        QSettings().setValue("default/aspect", project_.exportSettings.aspect);
+        viewer_->setAspect(aspectRatio());
+        projectChanged(true);
+    });
+    tb->addWidget(new QLabel(" Stabilisierung: "));
+    stab_ = new QComboBox;
+    stab_->addItem("Horizont gerade, Richtung folgt", stabModeName(StabMode::HorizonFollow));
+    stab_->addItem("Richtung fest", stabModeName(StabMode::DirectionLock));
+    stab_->addItem("Nur Horizont", stabModeName(StabMode::HorizonOnly));
+    stab_->addItem("Aus", stabModeName(StabMode::Off));
+    tb->addWidget(stab_);
+    connect(stab_, &QComboBox::currentIndexChanged, this, [this] {
+        project_.stabDefault = stabModeFromName(stab_->currentData().toString());
+        projectChanged(true);
+    });
+    tb->addWidget(new QLabel(" Übergang: "));
+    transition_ = new QComboBox;
+    const char* names[] = { "keiner", "ueberblenden", "schwarz", "weiss", "wischen-rechts", "zoom", "kreis", "schwenk" };
+    const char* labels[] = { "Keiner", "Überblenden", "Über Schwarz", "Über Weiß", "Wischen", "Zoom", "Kreis", "Schwenk" };
+    for (int i = 0; i < 8; ++i) transition_->addItem(labels[i], names[i]);
+    tb->addWidget(transition_);
+    connect(transition_, &QComboBox::currentIndexChanged, this, [this] {
+        project_.transitionDefault.type = transition_->currentData().toString();
+        projectChanged(true);
+    });
+    tb->addSeparator();
+
+    auto* viewGroup = new QActionGroup(this);
+    actClipView_ = tb->addAction("Clip-Ansicht", this, [this] { setMode(Mode::Clip); });
+    actFilmView_ = tb->addAction("Film-Ansicht", this, [this] { setMode(Mode::Film); });
+    actClipView_->setCheckable(true);
+    actFilmView_->setCheckable(true);
+    actClipView_->setChecked(true);
+    viewGroup->addAction(actClipView_);
+    viewGroup->addAction(actFilmView_);
+    tb->addSeparator();
+    tb->addAction("Musik …", this, &MainWindow::chooseMusic);
+    auto* spacer = new QWidget;
+    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    tb->addWidget(spacer);
+    auto* exp = tb->addAction("Exportieren …", this, &MainWindow::showExport);
+    exp->setShortcut(QKeySequence("Ctrl+E"));
+}
+
+double MainWindow::aspectRatio() const
+{
+    return engine::aspectRatio(project_.exportSettings.aspect);
+}
+
+void MainWindow::applyProjectToUi()
+{
+    QSettings st;
+    if (project_.path.isEmpty()) {
+        project_.clipLength = st.value("default/clipLength", 3.0).toDouble();
+        project_.exportSettings.aspect = st.value("default/aspect", "9:16").toString();
+    }
+    {
+        QSignalBlocker b1(clipLen_), b2(aspect_), b3(stab_), b4(transition_);
+        clipLen_->setValue(project_.clipLength);
+        for (auto* b : lenGroup_->buttons()) b->setChecked(std::abs(b->property("len").toDouble() - project_.clipLength) < 1e-9);
+        aspect_->setCurrentIndex(std::max(0, aspect_->findData(project_.exportSettings.aspect)));
+        stab_->setCurrentIndex(std::max(0, stab_->findData(stabModeName(project_.stabDefault))));
+        transition_->setCurrentIndex(std::max(0, transition_->findData(project_.transitionDefault.type)));
+    }
+    viewer_->setAspect(aspectRatio());
+    viewer_->setProject(&project_, cacheDir_);
+    timeline_->setProject(&project_);
+    refreshMediaList();
+    setWindowTitle((project_.path.isEmpty() ? "Neues Projekt" : QFileInfo(project_.path).fileName()) + (dirty_ ? " *" : "") + " – Video-App");
+    actUndo_->setEnabled(!undo_.empty());
+    actRedo_->setEnabled(!redo_.empty());
+}
+
+void MainWindow::refreshMediaList()
+{
+    QString cur = mediaId_;
+    QSignalBlocker b(mediaList_);
+    // vorhandene Icons behalten
+    QMap<QString, QIcon> icons;
+    for (int i = 0; i < mediaList_->count(); ++i) icons[mediaList_->item(i)->data(Qt::UserRole).toString()] = mediaList_->item(i)->icon();
+    mediaList_->clear();
+    for (const MediaItem& m : project_.media) {
+        QString info = QString("%1\n%2 · %3 s · %4").arg(m.name).arg(m.model.isEmpty() ? m.source : m.model).arg(m.duration, 0, 'f', 1).arg(m.kind == MediaKind::DualFisheye ? "360°" : m.kind == MediaKind::Equirect ? "Rundum" : "flach");
+        if (importProgress_.contains(m.id)) info += QString("\nVorschau … %1 %").arg(int(importProgress_[m.id] * 100));
+        else if (m.proxyPath.isEmpty()) info += "\n(keine Vorschau-Datei)";
+        auto* it = new QListWidgetItem(info);
+        it->setData(Qt::UserRole, m.id);
+        it->setToolTip(m.path + "\n" + m.rigNote);
+        if (icons.contains(m.id)) it->setIcon(icons[m.id]);
+        mediaList_->addItem(it);
+        if (m.id == cur) mediaList_->setCurrentItem(it);
+    }
+}
+
+ViewState& MainWindow::freeView(const QString& mediaId)
+{
+    if (!freeViews_.contains(mediaId)) {
+        ViewState v;
+        v.fov = 90;
+        freeViews_[mediaId] = v;
+    }
+    return freeViews_[mediaId];
+}
+
+void MainWindow::selectMedia(const QString& id)
+{
+    if (mediaId_ == id) return;
+    play(false);
+    mediaId_ = id;
+    time_ = 0;
+    if (mode_ == Mode::Clip) {
+        timeline_->setMedia(id);
+        // ersten Clip des Mediums vorwählen
+        clipId_.clear();
+        for (const Clip& c : project_.clips)
+            if (c.mediaId == id) { clipId_ = c.id; break; }
+        timeline_->setSelectedClip(clipId_);
+        clipPanel_->setClip(&project_, currentClip(), 0);
+    }
+    render();
+    updateTimeLabel();
+}
+
+void MainWindow::selectClip(const QString& id, bool seekToClip)
+{
+    clipId_ = id;
+    timeline_->setSelectedClip(id);
+    Clip* c = currentClip();
+    if (!c) {
+        clipPanel_->setClip(&project_, nullptr, 0);
+        render();
+        return;
+    }
+    if (mode_ == Mode::Clip && c->mediaId != mediaId_) {
+        mediaId_ = c->mediaId;
+        timeline_->setMedia(mediaId_);
+        refreshMediaList();
+    }
+    if (seekToClip) {
+        if (mode_ == Mode::Clip) time_ = c->start;
+        else time_ = project_.clipFilmStart(size_t(currentClipIndex()));
+    }
+    double ct = mode_ == Mode::Clip ? std::clamp((time_ - c->start) / std::max(0.01, std::abs(c->speed)), 0.0, c->outLength()) : std::clamp(time_ - project_.clipFilmStart(size_t(currentClipIndex())), 0.0, c->outLength());
+    clipPanel_->setClip(&project_, c, ct);
+    render();
+    updateTimeLabel();
+}
+
+Clip* MainWindow::currentClip()
+{
+    return clipId_.isEmpty() ? nullptr : project_.clipById(clipId_);
+}
+
+int MainWindow::currentClipIndex() const
+{
+    if (mode_ == Mode::Film) {
+        // Clip unter dem Abspielkopf
+        for (size_t i = 0; i < project_.clips.size(); ++i) {
+            double s = project_.clipFilmStart(i);
+            if (time_ >= s && time_ < s + project_.clips[i].outLength()) return int(i);
+        }
+        if (!project_.clips.empty() && time_ >= project_.filmDuration()) return int(project_.clips.size()) - 1;
+        return -1;
+    }
+    for (size_t i = 0; i < project_.clips.size(); ++i)
+        if (project_.clips[i].id == clipId_) return int(i);
+    return -1;
+}
+
+void MainWindow::setMode(Mode m)
+{
+    if (mode_ == m) return;
+    play(false);
+    mode_ = m;
+    actClipView_->setChecked(m == Mode::Clip);
+    actFilmView_->setChecked(m == Mode::Film);
+    if (m == Mode::Film) {
+        timeline_->setMode(Timeline::Mode::Film);
+        time_ = currentClip() ? project_.clipFilmStart(size_t(currentClipIndex())) : 0;
+    } else {
+        timeline_->setMode(Timeline::Mode::Clip);
+        Clip* c = currentClip();
+        if (c) {
+            mediaId_ = c->mediaId;
+            time_ = c->start;
+        }
+        timeline_->setMedia(mediaId_);
+        refreshMediaList();
+    }
+    timeline_->setSelectedClip(clipId_);
+    if (Clip* c = currentClip()) clipPanel_->setClip(&project_, c, 0);
+    render();
+    updateTimeLabel();
+}
+
+void MainWindow::seek(double t)
+{
+    time_ = std::max(0.0, t);
+    if (mode_ == Mode::Film) {
+        time_ = std::min(time_, project_.filmDuration());
+        int idx = currentClipIndex();
+        if (idx >= 0 && project_.clips[size_t(idx)].id != clipId_) {
+            clipId_ = project_.clips[size_t(idx)].id;
+            timeline_->setSelectedClip(clipId_);
+            clipPanel_->setClip(&project_, currentClip(), time_ - project_.clipFilmStart(size_t(idx)));
+        } else if (idx >= 0) {
+            clipPanel_->setClipTime(time_ - project_.clipFilmStart(size_t(idx)));
+        }
+    } else {
+        const MediaItem* m = project_.mediaById(mediaId_);
+        if (m) time_ = std::min(time_, m->duration);
+        if (Clip* c = currentClip())
+            if (time_ >= c->start && time_ <= c->end) clipPanel_->setClipTime((time_ - c->start) / std::max(0.01, std::abs(c->speed)));
+    }
+    timeline_->setTime(time_);
+    render();
+    updateTimeLabel();
+}
+
+void MainWindow::render()
+{
+    if (mode_ == Mode::Film) {
+        if (project_.clips.empty()) viewer_->showNothing();
+        else viewer_->showFilm(time_);
+    } else {
+        if (mediaId_.isEmpty()) {
+            viewer_->showNothing();
+        } else {
+            Clip* c = currentClip();
+            if (c && c->mediaId == mediaId_ && time_ >= c->start && time_ <= c->end) {
+                viewer_->showClip(currentClipIndex(), (time_ - c->start) / std::max(0.01, std::abs(c->speed)));
+            } else {
+                viewer_->showMedia(mediaId_, time_, freeView(mediaId_), project_.stabDefault != StabMode::Off);
+            }
+        }
+    }
+    if (!viewer_->lastError().isEmpty()) status_->setText(viewer_->lastError());
+}
+
+void MainWindow::updateTimeLabel()
+{
+    double total = mode_ == Mode::Film ? project_.filmDuration() : (project_.mediaById(mediaId_) ? project_.mediaById(mediaId_)->duration : 0);
+    timeLabel_->setText(fmtTime(time_) + " / " + fmtTime(total));
+}
+
+void MainWindow::play(bool on)
+{
+    if (on == playing_) return;
+    playing_ = on;
+    playBtn_->setText(on ? "⏸ Pause" : "▶ Abspielen");
+    if (on) {
+        if (mode_ == Mode::Film && time_ >= project_.filmDuration() - 0.05) time_ = 0;
+        playStartMs_ = QDateTime::currentMSecsSinceEpoch();
+        playStartTime_ = time_;
+        timer_.start(33);
+    } else {
+        timer_.stop();
+    }
+}
+
+void MainWindow::tick()
+{
+    double t = playStartTime_ + (QDateTime::currentMSecsSinceEpoch() - playStartMs_) / 1000.0;
+    double end = mode_ == Mode::Film ? project_.filmDuration() : (project_.mediaById(mediaId_) ? project_.mediaById(mediaId_)->duration : 0);
+    if (t >= end) {
+        seek(end);
+        play(false);
+        return;
+    }
+    seek(t);
+}
+
+void MainWindow::clickCut(double t)
+{
+    const MediaItem* m = project_.mediaById(mediaId_);
+    if (!m) return;
+    play(false);
+    double len = project_.clipLength;
+    if (project_.beatSnap && project_.music && project_.music->bpm > 0) len = snapLengthToBeats(len, 60.0 / project_.music->bpm);
+    Clip* c = addClick(project_, mediaId_, t, len, m->duration);
+    if (!c) return;
+    // Blick: die freie Ansicht übernehmen (was man sieht, bekommt man)
+    if (c->keyframes.size() == 1) {
+        const ViewState& fv = freeView(mediaId_);
+        c->keyframes[0].yaw = fv.yaw;
+        c->keyframes[0].pitch = fv.pitch;
+        c->keyframes[0].roll = fv.roll;
+        c->keyframes[0].fov = fv.fov;
+        c->keyframes[0].kind = fv.kind;
+    }
+    c->transition = project_.transitionDefault;
+    QString id = c->id;
+    projectChanged(true);
+    selectClip(id, false);
+    seek(t);
+}
+
+void MainWindow::removeClip(const QString& id)
+{
+    auto it = std::find_if(project_.clips.begin(), project_.clips.end(), [&](const Clip& c) { return c.id == id; });
+    if (it == project_.clips.end()) return;
+    project_.clips.erase(it);
+    clipId_.clear();
+    timeline_->setSelectedClip(QString());
+    clipPanel_->setClip(&project_, nullptr, 0);
+    projectChanged(true);
+    render();
+}
+
+void MainWindow::removeMedia(const QString& id)
+{
+    bool used = std::any_of(project_.clips.begin(), project_.clips.end(), [&](const Clip& c) { return c.mediaId == id; });
+    if (used && QMessageBox::question(this, "Datei entfernen", "Die Datei wird in Clips verwendet. Clips mit entfernen?") != QMessageBox::Yes) return;
+    project_.clips.erase(std::remove_if(project_.clips.begin(), project_.clips.end(), [&](const Clip& c) { return c.mediaId == id; }), project_.clips.end());
+    project_.media.erase(std::remove_if(project_.media.begin(), project_.media.end(), [&](const MediaItem& m) { return m.id == id; }), project_.media.end());
+    if (mediaId_ == id) {
+        mediaId_.clear();
+        clipId_.clear();
+        timeline_->setMedia(QString());
+        clipPanel_->setClip(&project_, nullptr, 0);
+    }
+    timeline_->clearThumbnails(id);
+    refreshMediaList();
+    projectChanged(true);
+    render();
+}
+
+void MainWindow::projectChanged(bool finished)
+{
+    dirty_ = true;
+    timeline_->update();
+    if (finished) pushUndo();
+    setWindowTitle((project_.path.isEmpty() ? "Neues Projekt" : QFileInfo(project_.path).fileName()) + " * – Video-App");
+    render();
+}
+
+void MainWindow::pushUndo()
+{
+    QByteArray snap = QJsonDocument(project_.toJson()).toJson(QJsonDocument::Compact);
+    if (snap == lastSnapshot_) return;
+    undo_.push_back(lastSnapshot_);
+    if (undo_.size() > 100) undo_.pop_front();
+    redo_.clear();
+    lastSnapshot_ = snap;
+    actUndo_->setEnabled(true);
+    actRedo_->setEnabled(false);
+}
+
+void MainWindow::restore(const QByteArray& json)
+{
+    QString path = project_.path;
+    project_ = Project::fromJson(QJsonDocument::fromJson(json).object());
+    project_.path = path;
+    lastSnapshot_ = json;
+    if (!project_.mediaById(mediaId_)) mediaId_.clear();
+    if (!project_.clipById(clipId_)) clipId_.clear();
+    dirty_ = true;
+    applyProjectToUi();
+    timeline_->setMedia(mediaId_);
+    timeline_->setSelectedClip(clipId_);
+    clipPanel_->setClip(&project_, currentClip(), 0);
+    seek(time_);
+}
+
+void MainWindow::undo()
+{
+    if (undo_.empty()) return;
+    redo_.push_back(lastSnapshot_);
+    QByteArray s = undo_.back();
+    undo_.pop_back();
+    restore(s);
+    actUndo_->setEnabled(!undo_.empty());
+    actRedo_->setEnabled(true);
+}
+
+void MainWindow::redo()
+{
+    if (redo_.empty()) return;
+    undo_.push_back(lastSnapshot_);
+    QByteArray s = redo_.back();
+    redo_.pop_back();
+    restore(s);
+    actRedo_->setEnabled(!redo_.empty());
+    actUndo_->setEnabled(true);
+}
+
+void MainWindow::newProject()
+{
+    if (!maybeSave()) return;
+    play(false);
+    importer_->cancel();
+    project_ = Project();
+    mediaId_.clear();
+    clipId_.clear();
+    time_ = 0;
+    undo_.clear();
+    redo_.clear();
+    dirty_ = false;
+    freeViews_.clear();
+    importProgress_.clear();
+    lastSnapshot_ = QJsonDocument(project_.toJson()).toJson(QJsonDocument::Compact);
+    timeline_->setMedia(QString());
+    timeline_->setSelectedClip(QString());
+    clipPanel_->setClip(&project_, nullptr, 0);
+    setMode(Mode::Clip);
+    applyProjectToUi();
+    render();
+    updateTimeLabel();
+}
+
+void MainWindow::openProject(const QString& path)
+{
+    QString err;
+    auto p = Project::load(path, &err);
+    if (!p) {
+        QMessageBox::warning(this, "Projekt öffnen", "Konnte nicht geöffnet werden:\n" + err);
+        return;
+    }
+    play(false);
+    importer_->cancel();
+    project_ = *p;
+    project_.path = path;
+    QSettings().setValue("project/dir", QFileInfo(path).absolutePath());
+    mediaId_.clear();
+    clipId_.clear();
+    time_ = 0;
+    undo_.clear();
+    redo_.clear();
+    dirty_ = false;
+    freeViews_.clear();
+    lastSnapshot_ = QJsonDocument(project_.toJson()).toJson(QJsonDocument::Compact);
+    // Vorschau-Dateien prüfen, fehlende neu erzeugen
+    for (MediaItem& m : project_.media) {
+        QString proxy = engine::proxyPathFor(m, cacheDir_, 1280);
+        if (QFileInfo::exists(proxy)) {
+            m.proxyPath = proxy;
+            importer_->enqueueThumbnails(m);
+        } else if (QFileInfo::exists(m.path)) {
+            m.proxyPath.clear();
+            importProgress_[m.id] = 0;
+            importer_->enqueue({ m.path });
+        }
+    }
+    applyProjectToUi();
+    mode_ = Mode::Clip;
+    actClipView_->setChecked(true);
+    timeline_->setMode(Timeline::Mode::Clip);
+    if (!project_.media.empty()) selectMedia(project_.media[0].id);
+    if (!project_.clips.empty()) setMode(Mode::Film);
+    render();
+    updateTimeLabel();
+}
+
+bool MainWindow::saveProject(bool saveAs)
+{
+    QString path = project_.path;
+    if (saveAs || path.isEmpty()) {
+        QSettings st;
+        path = QFileDialog::getSaveFileName(this, "Projekt speichern", st.value("project/dir").toString(), "Video-App-Projekt (*.vaprojekt)");
+        if (path.isEmpty()) return false;
+        if (!path.endsWith(".vaprojekt")) path += ".vaprojekt";
+        st.setValue("project/dir", QFileInfo(path).absolutePath());
+    }
+    QString err;
+    if (!project_.save(path, &err)) {
+        QMessageBox::warning(this, "Speichern", err);
+        return false;
+    }
+    project_.path = path;
+    dirty_ = false;
+    setWindowTitle(QFileInfo(path).fileName() + " – Video-App");
+    status_->setText("Gespeichert: " + path);
+    return true;
+}
+
+bool MainWindow::maybeSave()
+{
+    if (!dirty_ || (project_.media.empty() && project_.clips.empty())) return true;
+    auto r = QMessageBox::question(this, "Projekt", "Änderungen speichern?", QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel);
+    if (r == QMessageBox::Cancel) return false;
+    if (r == QMessageBox::Yes) return saveProject(false);
+    return true;
+}
+
+void MainWindow::chooseMusic()
+{
+    QSettings st;
+    QString f = QFileDialog::getOpenFileName(this, "Musik wählen (eigener Ordner)", st.value("music/dir").toString(), "Musik (*.mp3 *.m4a *.wav *.flac *.ogg *.aac);;Alle Dateien (*)");
+    if (f.isEmpty()) return;
+    st.setValue("music/dir", QFileInfo(f).absolutePath());
+    MusicTrack m;
+    m.path = f;
+    m.title = QFileInfo(f).completeBaseName();
+    project_.music = m;
+    projectChanged(true);
+    status_->setText("Musik: " + m.title + " (Beat-Erkennung folgt)");
+}
+
+void MainWindow::showExport()
+{
+    if (project_.clips.empty()) {
+        QMessageBox::information(this, "Export", "Noch keine Clips – klicke in die Zeitleiste, um Clips zu setzen.");
+        return;
+    }
+    play(false);
+    ExportDialog dlg(project_, cacheDir_, this);
+    dlg.exec();
+    ExportSettings s = dlg.settings();
+    if (s.aspect != project_.exportSettings.aspect || s.format != project_.exportSettings.format || s.longEdge != project_.exportSettings.longEdge || s.quality != project_.exportSettings.quality) {
+        project_.exportSettings = s;
+        applyProjectToUi();
+        projectChanged(true);
+    }
+}
+
+void MainWindow::selfTest(const QString& outPrefix)
+{
+    // läuft, sobald der Import durch ist
+    connect(importer_, &Importer::queueEmpty, this, [this, outPrefix] {
+        if (mediaId_.isEmpty()) {
+            qWarning("Selbsttest: kein Medium");
+            qApp->exit(2);
+            return;
+        }
+        seek(2.5);
+        grab().save(outPrefix + "_1_clipansicht.png");
+        clickCut(2.5);
+        clickCut(6.0);
+        grab().save(outPrefix + "_2_clips.png");
+        setMode(Mode::Film);
+        seek(1.0);
+        grab().save(outPrefix + "_3_film.png");
+        seek(project_.clipFilmStart(1) - 0.2);
+        grab().save(outPrefix + "_4_uebergang.png");
+        QString err;
+        project_.save(outPrefix + ".vaprojekt", &err);
+        qApp->exit(viewer_->lastError().isEmpty() ? 0 : 3);
+    });
+}
+
+void MainWindow::importFiles(const QStringList& paths)
+{
+    QStringList ok;
+    for (const QString& p : paths) {
+        QString ext = QFileInfo(p).suffix().toLower();
+        if (ext == "vaprojekt") {
+            if (maybeSave()) openProject(p);
+            continue;
+        }
+        if (QStringList { "insv", "osv", "mp4", "mov", "m4v", "mkv" }.contains(ext)) ok << p;
+    }
+    if (ok.isEmpty()) return;
+    status_->setText(QString("%1 Datei(en) werden importiert …").arg(ok.size()));
+    importer_->enqueue(ok);
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent* e)
+{
+    if (e->mimeData()->hasUrls()) e->acceptProposedAction();
+}
+
+void MainWindow::dropEvent(QDropEvent* e)
+{
+    QStringList files;
+    for (const QUrl& u : e->mimeData()->urls())
+        if (u.isLocalFile()) files << u.toLocalFile();
+    importFiles(files);
+}
+
+void MainWindow::keyPressEvent(QKeyEvent* e)
+{
+    double fps = 30;
+    if (const MediaItem* m = project_.mediaById(mediaId_)) fps = m->fps > 0 ? m->fps : 30;
+    switch (e->key()) {
+    case Qt::Key_Left: play(false); seek(time_ - (e->modifiers() & Qt::ShiftModifier ? 1.0 : 1.0 / fps)); return;
+    case Qt::Key_Right: play(false); seek(time_ + (e->modifiers() & Qt::ShiftModifier ? 1.0 : 1.0 / fps)); return;
+    case Qt::Key_Home: play(false); seek(0); return;
+    case Qt::Key_End: play(false); seek(mode_ == Mode::Film ? project_.filmDuration() : (project_.mediaById(mediaId_) ? project_.mediaById(mediaId_)->duration : 0)); return;
+    case Qt::Key_Delete:
+    case Qt::Key_Backspace: if (!clipId_.isEmpty()) removeClip(clipId_); return;
+    case Qt::Key_C: if (mode_ == Mode::Clip && !mediaId_.isEmpty()) clickCut(time_); return;
+    case Qt::Key_Tab: setMode(mode_ == Mode::Clip ? Mode::Film : Mode::Clip); return;
+    default: break;
+    }
+    QMainWindow::keyPressEvent(e);
+}
+
+void MainWindow::closeEvent(QCloseEvent* e)
+{
+    if (!maybeSave()) {
+        e->ignore();
+        return;
+    }
+    play(false);
+    importer_->cancel();
+    QSettings st;
+    st.setValue("win/geometry", saveGeometry());
+    st.setValue("win/state", saveState());
+    e->accept();
+}
+
+} // namespace va::app

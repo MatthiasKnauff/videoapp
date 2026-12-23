@@ -8,7 +8,45 @@
 	"CMAKE_SOURCE_DIR" : "/home/claude/videoapp",
 	"DEP_FILE" : "/home/claude/videoapp/build/src/app/videoapp_autogen/deps",
 	"DEP_FILE_RULE_NAME" : "videoapp_autogen/timestamp",
-	"HEADERS" : [],
+	"HEADERS" : 
+	[
+		[
+			"/home/claude/videoapp/src/app/clippanel.h",
+			"Mu",
+			"EWIEGA46WW/moc_clippanel.cpp",
+			null
+		],
+		[
+			"/home/claude/videoapp/src/app/exportdialog.h",
+			"Mu",
+			"EWIEGA46WW/moc_exportdialog.cpp",
+			null
+		],
+		[
+			"/home/claude/videoapp/src/app/importer.h",
+			"Mu",
+			"EWIEGA46WW/moc_importer.cpp",
+			null
+		],
+		[
+			"/home/claude/videoapp/src/app/mainwindow.h",
+			"Mu",
+			"EWIEGA46WW/moc_mainwindow.cpp",
+			null
+		],
+		[
+			"/home/claude/videoapp/src/app/timeline.h",
+			"Mu",
+			"EWIEGA46WW/moc_timeline.cpp",
+			null
+		],
+		[
+			"/home/claude/videoapp/src/app/viewer.h",
+			"Mu",
+			"EWIEGA46WW/moc_viewer.cpp",
+			null
+		]
+	],
 	"HEADER_EXTENSIONS" : [ "h", "hh", "h++", "hm", "hpp", "hxx", "in", "txx" ],
 	"INCLUDE_DIR" : "/home/claude/videoapp/build/src/app/videoapp_autogen/include",
 	"MOC_COMPILATION_FILE" : "/home/claude/videoapp/build/src/app/videoapp_autogen/mocs_compilation.cpp",
@@ -33,6 +71,8 @@
 	],
 	"MOC_INCLUDES" : 
 	[
+		"/home/claude/videoapp/src",
+		"/home/claude/videoapp/src",
 		"/home/claude/videoapp/src",
 		"/home/claude/videoapp/src",
 		"/home/claude/videoapp/src",
@@ -86,7 +126,13 @@
 	"SETTINGS_FILE" : "/home/claude/videoapp/build/src/app/CMakeFiles/videoapp_autogen.dir/AutogenUsed.txt",
 	"SOURCES" : 
 	[
-		[ "/home/claude/videoapp/src/app/main.cpp", "Mu", null ]
+		[ "/home/claude/videoapp/src/app/clippanel.cpp", "Mu", null ],
+		[ "/home/claude/videoapp/src/app/exportdialog.cpp", "Mu", null ],
+		[ "/home/claude/videoapp/src/app/importer.cpp", "Mu", null ],
+		[ "/home/claude/videoapp/src/app/main.cpp", "Mu", null ],
+		[ "/home/claude/videoapp/src/app/mainwindow.cpp", "Mu", null ],
+		[ "/home/claude/videoapp/src/app/timeline.cpp", "Mu", null ],
+		[ "/home/claude/videoapp/src/app/viewer.cpp", "Mu", null ]
 	],
 	"VERBOSITY" : 0
 }

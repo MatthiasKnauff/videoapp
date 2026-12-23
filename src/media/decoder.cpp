@@ -371,4 +371,36 @@ bool decodeAudio(const std::string& path, int streamIndex, int sampleRate, int c
     return true;
 }
 
+bool frameToRgb(const Frame& f, int maxW, int maxH, std::vector<uint8_t>& rgb, int& outW, int& outH, int cropX, int cropY, int cropW, int cropH)
+{
+    if (f.empty()) return false;
+    if (cropW <= 0 || cropH <= 0) {
+        cropX = 0;
+        cropY = 0;
+        cropW = f.width;
+        cropH = f.height;
+    }
+    cropX = std::clamp(cropX, 0, f.width - 2) / 2 * 2;
+    cropY = std::clamp(cropY, 0, f.height - 2) / 2 * 2;
+    cropW = std::clamp(cropW, 2, f.width - cropX);
+    cropH = std::clamp(cropH, 2, f.height - cropY);
+    double sc = std::min(1.0, std::min(double(maxW) / cropW, double(maxH) / cropH));
+    outW = std::max(2, int(cropW * sc) / 2 * 2);
+    outH = std::max(2, int(cropH * sc) / 2 * 2);
+    AVPixelFormat src = f.bitDepth > 8 ? AV_PIX_FMT_YUV420P10LE : AV_PIX_FMT_YUV420P;
+    SwsContext* sws = sws_getContext(cropW, cropH, src, outW, outH, AV_PIX_FMT_RGB24, SWS_AREA, nullptr, nullptr, nullptr);
+    if (!sws) return false;
+    int bps = int(f.bytesPerSample());
+    const uint8_t* planes[4] = { f.y.data() + size_t(cropY) * f.strideY() + size_t(cropX) * bps,
+                                 f.u.data() + size_t(cropY / 2) * f.strideC() + size_t(cropX / 2) * bps,
+                                 f.v.data() + size_t(cropY / 2) * f.strideC() + size_t(cropX / 2) * bps, nullptr };
+    int ls[4] = { int(f.strideY()), int(f.strideC()), int(f.strideC()), 0 };
+    rgb.assign(size_t(outW) * outH * 3, 0);
+    uint8_t* dst[4] = { rgb.data(), nullptr, nullptr, nullptr };
+    int dls[4] = { outW * 3, 0, 0, 0 };
+    sws_scale(sws, planes, ls, 0, cropH, dst, dls);
+    sws_freeContext(sws);
+    return true;
+}
+
 } // namespace va::media

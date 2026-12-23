@@ -1,0 +1,363 @@
+#include "clippanel.h"
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QLabel>
+#include <QListWidget>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSlider>
+#include <QVBoxLayout>
+#include <algorithm>
+#include <cmath>
+
+namespace va::app {
+
+static QSlider* slider(int lo, int hi, int val)
+{
+    auto* s = new QSlider(Qt::Horizontal);
+    s->setRange(lo, hi);
+    s->setValue(val);
+    return s;
+}
+
+ClipPanel::ClipPanel(QWidget* parent)
+    : QWidget(parent)
+{
+    build();
+    setClip(nullptr, nullptr, 0);
+}
+
+void ClipPanel::build()
+{
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    title_ = new QLabel("Kein Clip gewählt");
+    title_->setStyleSheet("font-weight:600; padding:4px;");
+    outer->addWidget(title_);
+    auto* scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    body_ = new QWidget;
+    scroll->setWidget(body_);
+    outer->addWidget(scroll, 1);
+    auto* lay = new QVBoxLayout(body_);
+    lay->setContentsMargins(6, 2, 6, 6);
+
+    // Blick
+    auto* gView = new QGroupBox("Blick");
+    auto* fv = new QFormLayout(gView);
+    kind_ = new QComboBox;
+    kind_->addItems({ "Flach (normal)", "Weitwinkel (Fischauge)", "Kleiner Planet", "Rundumbild 360°" });
+    fv->addRow("Art", kind_);
+    auto addSlider = [&](const QString& name, QSlider*& s, QLabel*& l, int lo, int hi, int val) {
+        s = slider(lo, hi, val);
+        l = new QLabel;
+        l->setMinimumWidth(42);
+        auto* row = new QWidget;
+        auto* h = new QHBoxLayout(row);
+        h->setContentsMargins(0, 0, 0, 0);
+        h->addWidget(s, 1);
+        h->addWidget(l);
+        fv->addRow(name, row);
+    };
+    addSlider("Schwenk", yaw_, yawL_, -180, 180, 0);
+    addSlider("Neigung", pitch_, pitchL_, -90, 90, 0);
+    addSlider("Horizont", roll_, rollL_, -180, 180, 0);
+    addSlider("Sichtfeld", fov_, fovL_, 30, 360, 90);
+    lay->addWidget(gView);
+
+    // Keyframes
+    auto* gKeys = new QGroupBox("Blickführung (Keyframes)");
+    auto* kl = new QVBoxLayout(gKeys);
+    keys_ = new QListWidget;
+    keys_->setMaximumHeight(90);
+    kl->addWidget(keys_);
+    auto* kb = new QHBoxLayout;
+    addKey_ = new QPushButton("Keyframe hier setzen");
+    delKey_ = new QPushButton("Entfernen");
+    kb->addWidget(addKey_);
+    kb->addWidget(delKey_);
+    kl->addLayout(kb);
+    auto* ef = new QFormLayout;
+    easing_ = new QComboBox;
+    easing_->addItems({ "weich", "linear", "halten" });
+    ef->addRow("Übergang zum nächsten", easing_);
+    kl->addLayout(ef);
+    lay->addWidget(gKeys);
+
+    // Tempo / Spiegeln / Stabilisierung
+    auto* gPlay = new QGroupBox("Wiedergabe");
+    auto* fp = new QFormLayout(gPlay);
+    speed_ = new QComboBox;
+    for (double v : { 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 8.0 }) speed_->addItem(QString("%1×").arg(v), v);
+    speed_->addItem("Rückwärts 1×", -1.0);
+    fp->addRow("Tempo", speed_);
+    mirror_ = new QCheckBox("Spiegeln");
+    fp->addRow("", mirror_);
+    stab_ = new QComboBox;
+    stab_->addItem("Projektstandard", "standard");
+    stab_->addItem("Aus", stabModeName(StabMode::Off));
+    stab_->addItem("Horizont gerade, Richtung folgt", stabModeName(StabMode::HorizonFollow));
+    stab_->addItem("Richtung fest", stabModeName(StabMode::DirectionLock));
+    stab_->addItem("Nur Horizont", stabModeName(StabMode::HorizonOnly));
+    fp->addRow("Stabilisierung", stab_);
+    gain_ = slider(0, 200, 100);
+    fp->addRow("Lautstärke", gain_);
+    lay->addWidget(gPlay);
+
+    // Übergang
+    auto* gTr = new QGroupBox("Übergang zum nächsten Clip");
+    auto* ft = new QFormLayout(gTr);
+    transition_ = new QComboBox;
+    const char* names[] = { "keiner", "ueberblenden", "schwarz", "weiss", "wischen-rechts", "wischen-links", "wischen-hoch", "wischen-runter", "zoom", "kreis", "schwenk" };
+    const char* labels[] = { "Keiner (harter Schnitt)", "Überblenden", "Über Schwarz", "Über Weiß", "Wischen nach rechts", "Wischen nach links", "Wischen nach oben", "Wischen nach unten", "Zoom", "Kreis", "Schwenk" };
+    for (int i = 0; i < 11; ++i) transition_->addItem(labels[i], names[i]);
+    ft->addRow("Art", transition_);
+    transDur_ = new QDoubleSpinBox;
+    transDur_->setRange(0.1, 5.0);
+    transDur_->setSingleStep(0.1);
+    transDur_->setSuffix(" s");
+    ft->addRow("Dauer", transDur_);
+    lay->addWidget(gTr);
+
+    // Farbe
+    auto* gCol = new QGroupBox("Farbe");
+    auto* fc = new QFormLayout(gCol);
+    expo_ = slider(-300, 300, 0);
+    bright_ = slider(-100, 100, 0);
+    contrast_ = slider(50, 200, 100);
+    sat_ = slider(0, 200, 100);
+    fc->addRow("Belichtung", expo_);
+    fc->addRow("Helligkeit", bright_);
+    fc->addRow("Kontrast", contrast_);
+    fc->addRow("Sättigung", sat_);
+    lay->addWidget(gCol);
+
+    del_ = new QPushButton("Clip löschen");
+    lay->addWidget(del_);
+    lay->addStretch(1);
+
+    // Verbindungen
+    auto viewSlider = [&](QSlider* s) {
+        connect(s, &QSlider::valueChanged, this, [this] { applyView(false); });
+        connect(s, &QSlider::sliderReleased, this, [this] { applyView(true); });
+    };
+    viewSlider(yaw_);
+    viewSlider(pitch_);
+    viewSlider(roll_);
+    viewSlider(fov_);
+    connect(kind_, &QComboBox::currentIndexChanged, this, [this] { applyView(true); });
+    connect(easing_, &QComboBox::currentIndexChanged, this, [this] {
+        if (syncing_ || !clip_) return;
+        if (Keyframe* k = currentKeyframe()) k->easing = easing_->currentText();
+        emit changed(true);
+    });
+    connect(addKey_, &QPushButton::clicked, this, [this] {
+        if (!clip_) return;
+        ViewState v = clip_->viewAtClipTime(clipTime_);
+        Keyframe k;
+        k.t = clipTime_;
+        k.yaw = v.yaw;
+        k.pitch = v.pitch;
+        k.roll = v.roll;
+        k.fov = v.fov;
+        k.kind = v.kind;
+        // vorhandenen an (fast) gleicher Zeit ersetzen
+        auto it = std::find_if(clip_->keyframes.begin(), clip_->keyframes.end(), [&](const Keyframe& e) { return std::abs(e.t - k.t) < 0.05; });
+        if (it != clip_->keyframes.end()) *it = k;
+        else clip_->keyframes.push_back(k);
+        std::sort(clip_->keyframes.begin(), clip_->keyframes.end(), [](const Keyframe& a, const Keyframe& b) { return a.t < b.t; });
+        refreshKeyframes();
+        emit changed(true);
+    });
+    connect(delKey_, &QPushButton::clicked, this, [this] {
+        if (!clip_ || clip_->keyframes.size() <= 1) return;
+        int row = keys_->currentRow();
+        if (row < 0 || row >= int(clip_->keyframes.size())) return;
+        clip_->keyframes.erase(clip_->keyframes.begin() + row);
+        refreshKeyframes();
+        emit changed(true);
+    });
+    connect(keys_, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (syncing_ || !clip_ || row < 0 || row >= int(clip_->keyframes.size())) return;
+        emit keyframeSelected(clip_->keyframes[size_t(row)].t);
+    });
+    connect(speed_, &QComboBox::currentIndexChanged, this, [this] {
+        if (syncing_ || !clip_) return;
+        clip_->speed = speed_->currentData().toDouble();
+        emit changed(true);
+    });
+    connect(mirror_, &QCheckBox::toggled, this, [this](bool on) {
+        if (syncing_ || !clip_) return;
+        clip_->mirror = on;
+        emit changed(true);
+    });
+    connect(stab_, &QComboBox::currentIndexChanged, this, [this] {
+        if (syncing_ || !clip_) return;
+        QString v = stab_->currentData().toString();
+        clip_->stabDefault = v == "standard";
+        if (!clip_->stabDefault) clip_->stab = stabModeFromName(v);
+        emit changed(true);
+    });
+    connect(transition_, &QComboBox::currentIndexChanged, this, [this] {
+        if (syncing_ || !clip_) return;
+        clip_->transition.type = transition_->currentData().toString();
+        emit changed(true);
+    });
+    connect(transDur_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        if (syncing_ || !clip_) return;
+        clip_->transition.duration = v;
+        emit changed(true);
+    });
+    auto colorSlider = [&](QSlider* s) {
+        connect(s, &QSlider::valueChanged, this, [this] {
+            if (syncing_ || !clip_) return;
+            clip_->color.exposure = expo_->value() / 100.0;
+            clip_->color.brightness = bright_->value() / 200.0;
+            clip_->color.contrast = contrast_->value() / 100.0;
+            clip_->color.saturation = sat_->value() / 100.0;
+            clip_->gain = gain_->value() / 100.0;
+            emit changed(false);
+        });
+        connect(s, &QSlider::sliderReleased, this, [this] { emit changed(true); });
+    };
+    colorSlider(expo_);
+    colorSlider(bright_);
+    colorSlider(contrast_);
+    colorSlider(sat_);
+    colorSlider(gain_);
+    connect(del_, &QPushButton::clicked, this, &ClipPanel::deleteRequested);
+}
+
+void ClipPanel::setEnabledAll(bool on)
+{
+    body_->setEnabled(on);
+}
+
+void ClipPanel::setClip(Project* p, Clip* c, double clipTime)
+{
+    project_ = p;
+    clip_ = c;
+    clipTime_ = clipTime;
+    setEnabledAll(c != nullptr);
+    if (!c) {
+        title_->setText("Kein Clip gewählt");
+        keys_->clear();
+        return;
+    }
+    const MediaItem* m = p ? p->mediaById(c->mediaId) : nullptr;
+    title_->setText(QString("Clip: %1  (%2 – %3 s)").arg(m ? m->name : "?").arg(c->start, 0, 'f', 1).arg(c->end, 0, 'f', 1));
+    syncFromClip();
+}
+
+void ClipPanel::setClipTime(double t)
+{
+    clipTime_ = t;
+    if (!clip_) return;
+    // Regler zeigen den interpolierten Blick zur aktuellen Zeit
+    syncing_ = true;
+    ViewState v = clip_->viewAtClipTime(t);
+    yaw_->setValue(int(std::lround(v.yaw)));
+    pitch_->setValue(int(std::lround(v.pitch)));
+    roll_->setValue(int(std::lround(v.roll)));
+    fov_->setValue(int(std::lround(v.fov)));
+    yawL_->setText(QString("%1°").arg(v.yaw, 0, 'f', 0));
+    pitchL_->setText(QString("%1°").arg(v.pitch, 0, 'f', 0));
+    rollL_->setText(QString("%1°").arg(v.roll, 0, 'f', 0));
+    fovL_->setText(QString("%1°").arg(v.fov, 0, 'f', 0));
+    kind_->setCurrentIndex(int(v.kind));
+    // nächstliegender Keyframe in der Liste
+    int best = -1;
+    double bd = 1e9;
+    for (size_t i = 0; i < clip_->keyframes.size(); ++i) {
+        double d = std::abs(clip_->keyframes[i].t - t);
+        if (d < bd) { bd = d; best = int(i); }
+    }
+    if (best >= 0) {
+        keys_->setCurrentRow(best);
+        easing_->setCurrentText(clip_->keyframes[size_t(best)].easing);
+    }
+    syncing_ = false;
+}
+
+void ClipPanel::syncFromClip()
+{
+    if (!clip_) return;
+    syncing_ = true;
+    refreshKeyframes();
+    int si = speed_->findData(clip_->speed);
+    if (si < 0) {
+        speed_->addItem(QString("%1×").arg(clip_->speed), clip_->speed);
+        si = speed_->count() - 1;
+    }
+    speed_->setCurrentIndex(si);
+    mirror_->setChecked(clip_->mirror);
+    stab_->setCurrentIndex(clip_->stabDefault ? 0 : std::max(0, stab_->findData(stabModeName(clip_->stab))));
+    transition_->setCurrentIndex(std::max(0, transition_->findData(clip_->transition.type)));
+    transDur_->setValue(clip_->transition.duration);
+    expo_->setValue(int(std::lround(clip_->color.exposure * 100)));
+    bright_->setValue(int(std::lround(clip_->color.brightness * 200)));
+    contrast_->setValue(int(std::lround(clip_->color.contrast * 100)));
+    sat_->setValue(int(std::lround(clip_->color.saturation * 100)));
+    gain_->setValue(int(std::lround(clip_->gain * 100)));
+    syncing_ = false;
+    setClipTime(clipTime_);
+}
+
+void ClipPanel::refreshKeyframes()
+{
+    syncing_ = true;
+    keys_->clear();
+    if (clip_)
+        for (const Keyframe& k : clip_->keyframes)
+            keys_->addItem(QString("%1 s  ·  %2° / %3°  ·  %4°  ·  %5").arg(k.t, 0, 'f', 1).arg(k.yaw, 0, 'f', 0).arg(k.pitch, 0, 'f', 0).arg(k.fov, 0, 'f', 0).arg(viewKindName(k.kind)));
+    syncing_ = false;
+}
+
+Keyframe* ClipPanel::currentKeyframe()
+{
+    if (!clip_ || clip_->keyframes.empty()) return nullptr;
+    // Keyframe an der aktuellen Zeit (±0,05 s) oder – bei nur einem – dieser
+    for (Keyframe& k : clip_->keyframes)
+        if (std::abs(k.t - clipTime_) < 0.05) return &k;
+    if (clip_->keyframes.size() == 1) return &clip_->keyframes[0];
+    return nullptr;
+}
+
+void ClipPanel::applyView(bool finished)
+{
+    if (syncing_ || !clip_) return;
+    Keyframe* k = currentKeyframe();
+    if (!k) {
+        // zwischen Keyframes: neuen Keyframe an dieser Zeit anlegen
+        ViewState v = clip_->viewAtClipTime(clipTime_);
+        Keyframe nk;
+        nk.t = clipTime_;
+        nk.yaw = v.yaw;
+        nk.pitch = v.pitch;
+        nk.roll = v.roll;
+        nk.fov = v.fov;
+        nk.kind = v.kind;
+        clip_->keyframes.push_back(nk);
+        std::sort(clip_->keyframes.begin(), clip_->keyframes.end(), [](const Keyframe& a, const Keyframe& b) { return a.t < b.t; });
+        k = currentKeyframe();
+        refreshKeyframes();
+    }
+    if (!k) return;
+    k->yaw = yaw_->value();
+    k->pitch = pitch_->value();
+    k->roll = roll_->value();
+    k->fov = fov_->value();
+    k->kind = ViewKind(kind_->currentIndex());
+    yawL_->setText(QString("%1°").arg(k->yaw, 0, 'f', 0));
+    pitchL_->setText(QString("%1°").arg(k->pitch, 0, 'f', 0));
+    rollL_->setText(QString("%1°").arg(k->roll, 0, 'f', 0));
+    fovL_->setText(QString("%1°").arg(k->fov, 0, 'f', 0));
+    if (finished) refreshKeyframes();
+    emit changed(finished);
+}
+
+} // namespace va::app

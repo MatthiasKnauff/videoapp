@@ -32,6 +32,10 @@ struct Frame {
     bool empty() const { return y.empty(); }
 };
 
+/// Bild (8/10 Bit, planar) in RGB 8 Bit umrechnen, auf höchstens maxW×maxH verkleinert (Seitenverhältnis bleibt);
+/// optional nur ein Ausschnitt (x, y, w, h in Pixeln der Quelle). Liefert Breite/Höhe des Ergebnisses.
+bool frameToRgb(const Frame& f, int maxW, int maxH, std::vector<uint8_t>& rgb, int& outW, int& outH, int cropX = 0, int cropY = 0, int cropW = 0, int cropH = 0);
+
 class VideoDecoder {
 public:
     VideoDecoder();

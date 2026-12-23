@@ -268,26 +268,28 @@ render::Stitcher& Compositor::stitcherFor(const std::shared_ptr<Source>& src, co
     return *stitchers_[m.id];
 }
 
-bool Compositor::prepareStab(const Clip& clip, const std::shared_ptr<Source>& src)
+const Stabilizer* Compositor::stabFor(const QString& key, const std::shared_ptr<Source>& src, StabMode mode, double smooth, double t0, double t1)
 {
-    StabMode mode = clip.stabDefault && project_ ? project_->stabDefault : clip.stab;
-    double smooth = project_ ? project_->stabSmooth : 1.0;
-    QString key = QString("%1|%2|%3|%4|%5").arg(clip.start).arg(clip.end).arg(int(mode)).arg(smooth).arg(src->item.adjust.heading);
-    if (stabs_.count(clip.id) && stabKey_[clip.id] == key) return true;
+    if (mode == StabMode::Off || !src->stabilizable() || src->item.kind != MediaKind::DualFisheye) return nullptr;
+    QString sig = QString("%1|%2|%3|%4|%5").arg(t0).arg(t1).arg(int(mode)).arg(smooth).arg(src->item.adjust.heading);
+    auto it = stabs_.find(key);
+    if (it != stabs_.end() && stabKey_[key] == sig) return it->second.get();
     StabSettings ss;
     ss.mode = mode;
     ss.smoothSec = smooth;
     auto st = std::make_unique<Stabilizer>(&src->attitude, &src->clock, src->item.adjust, ss);
     std::vector<double> times;
-    double fps = src->item.fps > 0 ? src->item.fps : 30;
-    for (double t = clip.start; t <= clip.end + 1e-6; t += 1.0 / fps) times.push_back(t);
+    // Kurs mit höchstens 30 Stützstellen je Sekunde (zwischen den Stützstellen wird interpoliert)
+    double fps = std::min(30.0, src->item.fps > 0 ? src->item.fps : 30.0);
+    for (double t = t0; t <= t1 + 1e-6; t += 1.0 / fps) times.push_back(t);
     st->prepare(times);
-    stabs_[clip.id] = std::move(st);
-    stabKey_[clip.id] = key;
-    return true;
+    const Stabilizer* res = st.get();
+    stabs_[key] = std::move(st);
+    stabKey_[key] = sig;
+    return res;
 }
 
-bool Compositor::renderSourceInto(Target& t, const std::shared_ptr<Source>& src, double srcTime, const ViewState& view, bool stab, StabMode mode, const ColorAdjust& ca, bool mirror, double smooth, std::string* error)
+bool Compositor::renderSourceInto(Target& t, const std::shared_ptr<Source>& src, double srcTime, const ViewState& view, const Stabilizer* stab, const ColorAdjust& ca, bool mirror, std::string* error)
 {
     auto pl = player(src->item.id);
     if (!pl) {
@@ -300,7 +302,7 @@ bool Compositor::renderSourceInto(Target& t, const std::shared_ptr<Source>& src,
         return false;
     }
     render::Stitcher& st = stitcherFor(src, *pl);
-    if (changed || true) st.upload(pl->frame(0), pl->frame(1), pl->sideBySide(), pl->usingProxy());
+    st.upload(pl->frame(0), pl->frame(1), pl->sideBySide(), pl->usingProxy());
     if (!ensureTarget(t, outW_, outH_)) {
         if (error) *error = "Framebuffer";
         return false;
@@ -317,16 +319,8 @@ bool Compositor::renderSourceInto(Target& t, const std::shared_ptr<Source>& src,
     default: v.projection = render::Projection::Flat;
     }
     const Adjust& adj = src->item.adjust;
-    if (stab && mode != StabMode::Off && src->stabilizable()) {
-        StabSettings ss;
-        ss.mode = mode;
-        ss.smoothSec = smooth;
-        // Stabilizer ohne Clipbezug: Rohkurs (bei HorizonFollow wird der Clip-Stabilizer in renderInto genutzt)
-        Stabilizer s(&src->attitude, &src->clock, adj, ss);
-        v.rigFromView = s.rigFromViewAt(srcTime, view.yaw, view.pitch, view.roll);
-    } else {
-        v.rigFromView = Rig::worldToRig(adj) * v360(view.yaw, view.pitch, view.roll);
-    }
+    if (stab) v.rigFromView = stab->rigFromViewAt(srcTime, view.yaw, view.pitch, view.roll);
+    else v.rigFromView = Rig::worldToRig(adj) * v360(view.yaw, view.pitch, view.roll);
     render::ColorSettings cs;
     cs.input = src->item.colorInput;
     cs.output = output_;
@@ -355,50 +349,8 @@ bool Compositor::renderInto(Target& t, const Clip& clip, double clipTime, std::s
     ViewState view = clip.viewAtClipTime(clipTime);
     StabMode mode = clip.stabDefault && project_ ? project_->stabDefault : clip.stab;
     double smooth = project_ ? project_->stabSmooth : 1.0;
-    auto pl = player(src->item.id);
-    if (!pl) {
-        if (error) *error = error_;
-        return false;
-    }
-    bool changed = false;
-    if (!pl->frameAt(srcTime, changed)) {
-        if (error) *error = "Bild konnte nicht decodiert werden (" + src->item.name.toStdString() + ")";
-        return false;
-    }
-    render::Stitcher& st = stitcherFor(src, *pl);
-    st.upload(pl->frame(0), pl->frame(1), pl->sideBySide(), pl->usingProxy());
-    if (!ensureTarget(t, outW_, outH_)) return false;
-    render::View v;
-    v.width = outW_;
-    v.height = outH_;
-    v.hfovDeg = hfovForLongEdge(view.fov, outW_, outH_);
-    v.mirror = clip.mirror;
-    switch (view.kind) {
-    case ViewKind::Fisheye: v.projection = render::Projection::Fisheye; break;
-    case ViewKind::Stereographic: v.projection = render::Projection::Stereographic; break;
-    case ViewKind::Equirect: v.projection = render::Projection::Equirect; break;
-    default: v.projection = render::Projection::Flat;
-    }
-    if (stabilize_ && mode != StabMode::Off && src->stabilizable() && src->item.kind == MediaKind::DualFisheye) {
-        prepareStab(clip, src);
-        v.rigFromView = stabs_[clip.id]->rigFromViewAt(srcTime, view.yaw, view.pitch, view.roll);
-    } else {
-        v.rigFromView = Rig::worldToRig(src->item.adjust) * v360(view.yaw, view.pitch, view.roll);
-    }
-    render::ColorSettings cs;
-    cs.input = src->item.colorInput;
-    cs.output = output_;
-    cs.exposure = std::pow(2.0, clip.color.exposure);
-    cs.useLut = !src->item.lutPath.isEmpty() && !src->item.colorAuto;
-    cs.brightness = clip.color.brightness;
-    cs.contrast = clip.color.contrast;
-    cs.saturation = clip.color.saturation;
-    if (!st.render(v, cs, int(t.fbo))) {
-        if (error) *error = st.error();
-        return false;
-    }
-    (void)smooth;
-    return true;
+    const Stabilizer* stab = stabilize_ ? stabFor("clip:" + clip.id, src, mode, smooth, clip.start, clip.end) : nullptr;
+    return renderSourceInto(t, src, srcTime, view, stab, clip.color, clip.mirror, error);
 }
 
 FilmPosition Compositor::locate(double ft) const
@@ -514,8 +466,11 @@ bool Compositor::renderMedia(const QString& mediaId, double srcTime, const ViewS
         return false;
     }
     StabMode mode = project_ ? project_->stabDefault : StabMode::HorizonFollow;
+    double smooth = project_ ? project_->stabSmooth : 1.0;
     ColorAdjust ca;
-    if (!renderSourceInto(a_, src, srcTime, view, stab && stabilize_, mode, ca, false, project_ ? project_->stabSmooth : 1.0, error)) return false;
+    // Stabilisierung über die ganze Datei (einmal vorbereitet, dann je Zeit interpoliert)
+    const Stabilizer* st = stab && stabilize_ ? stabFor("media:" + mediaId, src, mode, smooth, 0.0, src->item.duration) : nullptr;
+    if (!renderSourceInto(a_, src, srcTime, view, st, ca, false, error)) return false;
     return blend(a_, a_, 1.0, "keiner");
 }
 
