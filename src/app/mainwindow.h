@@ -106,6 +106,7 @@ private:
     QButtonGroup* lenGroup_ = nullptr;
     QComboBox* aspect_ = nullptr;
     QComboBox* stab_ = nullptr;
+    QDoubleSpinBox* stabSmooth_ = nullptr;
     QComboBox* transition_ = nullptr;
     QAction *actClipView_ = nullptr, *actFilmView_ = nullptr, *actUndo_ = nullptr, *actRedo_ = nullptr, *actSave_ = nullptr;
     QSlider* zoom_ = nullptr;

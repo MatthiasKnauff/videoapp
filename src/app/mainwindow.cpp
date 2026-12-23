@@ -411,6 +411,17 @@ void MainWindow::buildToolbar()
         project_.stabDefault = stabModeFromName(stab_->currentData().toString());
         projectChanged(true);
     });
+    stabSmooth_ = new QDoubleSpinBox;
+    stabSmooth_->setRange(0.2, 8.0);
+    stabSmooth_->setSingleStep(0.2);
+    stabSmooth_->setDecimals(1);
+    stabSmooth_->setSuffix(" s");
+    stabSmooth_->setToolTip("Glättung der Blickrichtung: größer = ruhiger, reagiert langsamer auf Kurven");
+    tb->addWidget(stabSmooth_);
+    connect(stabSmooth_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        project_.stabSmooth = v;
+        projectChanged(true);
+    });
     tb->addWidget(new QLabel(" Übergang: "));
     transition_ = new QComboBox;
     const char* names[] = { "keiner", "ueberblenden", "schwarz", "weiss", "wischen-rechts", "zoom", "kreis", "schwenk" };
@@ -514,8 +525,9 @@ void MainWindow::applyProjectToUi()
     {
         QSignalBlocker b1(clipLen_), b2(aspect_), b3(stab_), b4(transition_);
         clipLen_->setValue(project_.clipLength);
-        QSignalBlocker b5(beatSnap_);
+        QSignalBlocker b5(beatSnap_), b6(stabSmooth_);
         beatSnap_->setChecked(project_.beatSnap);
+        stabSmooth_->setValue(project_.stabSmooth);
         for (auto* b : lenGroup_->buttons()) b->setChecked(std::abs(b->property("len").toDouble() - project_.clipLength) < 1e-9);
         aspect_->setCurrentIndex(std::max(0, aspect_->findData(project_.exportSettings.aspect)));
         stab_->setCurrentIndex(std::max(0, stab_->findData(stabModeName(project_.stabDefault))));
