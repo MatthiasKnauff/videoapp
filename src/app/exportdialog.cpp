@@ -73,6 +73,8 @@ ExportDialog::ExportDialog(const Project& project, const QString& cacheDir, QWid
     stab_ = new QCheckBox("Stabilisierung anwenden");
     stab_->setChecked(true);
     form->addRow("", stab_);
+    fast_ = new QCheckBox("Schnelle Vorschau (aus den Vorschau-Dateien, geringere Qualität)");
+    form->addRow("", fast_);
     auto* pathRow = new QHBoxLayout;
     path_ = new QLineEdit;
     auto* browse = new QPushButton("…");
@@ -181,7 +183,7 @@ void ExportDialog::start()
     worker_->job.outPath = out;
     worker_->job.cacheDir = cacheDir_;
     worker_->job.hwaccel = SettingsDialog::hwaccel();
-    worker_->job.proxy = false;
+    worker_->job.proxy = fast_->isChecked();
     QString dovi = QDir(QCoreApplication::applicationDirPath()).filePath("dovi_tool.exe");
     if (!QFileInfo::exists(dovi)) dovi = QDir(QCoreApplication::applicationDirPath()).filePath("dovi_tool");
     if (QFileInfo::exists(dovi)) worker_->job.doviTool = dovi;

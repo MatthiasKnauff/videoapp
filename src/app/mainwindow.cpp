@@ -435,6 +435,20 @@ void MainWindow::buildToolbar()
     tb->addSeparator();
 
     auto* viewGroup = new QActionGroup(this);
+    auto* clipBtn = new QToolButton;
+    clipBtn->setText("Clip");
+    clipBtn->setPopupMode(QToolButton::InstantPopup);
+    auto* clipMenu = new QMenu(clipBtn);
+    clipMenu->addAction("Clip am Abspielkopf setzen (C)", this, [this] { if (mode_ == Mode::Clip && !mediaId_.isEmpty()) clickCut(time_); });
+    clipMenu->addAction("Clip am Abspielkopf teilen (S)", this, &MainWindow::splitClip);
+    clipMenu->addAction("Clip nach vorn (Strg+←)", this, [this] { moveClip(-1); });
+    clipMenu->addAction("Clip nach hinten (Strg+→)", this, [this] { moveClip(1); });
+    clipMenu->addAction("Clip löschen (Entf)", this, [this] { if (!clipId_.isEmpty()) removeClip(clipId_); });
+    clipMenu->addSeparator();
+    clipMenu->addAction("Auto-Schnitt: Clips gleichmäßig über alle Dateien …", this, &MainWindow::autoCut);
+    clipBtn->setMenu(clipMenu);
+    tb->addWidget(clipBtn);
+    tb->addSeparator();
     actClipView_ = tb->addAction("Clip-Ansicht", this, [this] { setMode(Mode::Clip); });
     actFilmView_ = tb->addAction("Film-Ansicht", this, [this] { setMode(Mode::Film); });
     actClipView_->setCheckable(true);
@@ -502,6 +516,7 @@ void MainWindow::buildToolbar()
     auto* spacer = new QWidget;
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     tb->addWidget(spacer);
+    tb->addAction("Tasten", this, &MainWindow::showKeys);
     tb->addAction("Einstellungen …", this, [this] {
         SettingsDialog dlg(cacheDir_, this);
         dlg.exec();
@@ -1200,6 +1215,143 @@ void MainWindow::trackSubject(const QPoint& pos)
     projectChanged(true);
 }
 
+void MainWindow::splitClip()
+{
+    Clip* c = currentClip();
+    if (!c) return;
+    int idx = indexOfClip(clipId_);
+    double srcT;
+    if (mode_ == Mode::Film) {
+        double ct = time_ - project_.clipFilmStart(size_t(idx));
+        srcT = c->start + c->srcAtOut(ct);
+    } else {
+        srcT = time_;
+    }
+    if (srcT <= c->start + 0.2 || srcT >= c->end - 0.2) {
+        status_->setText("Zum Teilen den Abspielkopf in den Clip setzen (mindestens 0,2 s vom Rand).");
+        return;
+    }
+    Clip second = *c;
+    second.id = newId();
+    second.start = srcT;
+    double cutOut = c->outAtSrc(srcT - c->start);
+    c->end = srcT;
+    // Keyframes aufteilen (Zeiten relativ zum neuen Anfang)
+    std::vector<Keyframe> a, b;
+    for (const Keyframe& k : c->keyframes) (k.t <= cutOut ? a : b).push_back(k);
+    ViewState atCut = c->viewAtClipTime(cutOut);
+    Keyframe kc;
+    kc.yaw = atCut.yaw; kc.pitch = atCut.pitch; kc.roll = atCut.roll; kc.fov = atCut.fov; kc.kind = atCut.kind;
+    kc.t = cutOut;
+    if (a.empty() || std::abs(a.back().t - cutOut) > 0.01) a.push_back(kc);
+    for (Keyframe& k : b) k.t -= cutOut;
+    Keyframe kb = kc;
+    kb.t = 0;
+    if (b.empty() || b.front().t > 0.01) b.insert(b.begin(), kb);
+    c->keyframes = a;
+    second.keyframes = b;
+    // Tempo-Rampe aufteilen
+    if (!c->speedRamp.empty()) {
+        std::vector<std::pair<double, double>> ra, rb;
+        double rel = srcT - c->start;
+        double spCut = c->speedAtSrc(rel);
+        for (const auto& e : c->speedRamp) (e.first <= rel ? ra : rb).push_back(e);
+        ra.emplace_back(rel, spCut);
+        rb.insert(rb.begin(), { 0.0, spCut });
+        for (auto& e : rb) e.first -= rel;
+        c->speedRamp = ra;
+        second.speedRamp = rb;
+    }
+    project_.clips.insert(project_.clips.begin() + idx + 1, second);
+    projectChanged(true);
+    timeline_->update();
+}
+
+void MainWindow::moveClip(int delta)
+{
+    int idx = indexOfClip(clipId_);
+    if (idx < 0) return;
+    int to = idx + delta;
+    if (to < 0 || to >= int(project_.clips.size())) return;
+    std::swap(project_.clips[size_t(idx)], project_.clips[size_t(to)]);
+    projectChanged(true);
+    if (mode_ == Mode::Film) seek(project_.clipFilmStart(size_t(to)));
+}
+
+void MainWindow::autoCut()
+{
+    if (project_.media.empty()) return;
+    play(false);
+    QDialog dlg(this);
+    dlg.setWindowTitle("Auto-Schnitt");
+    auto* form = new QFormLayout(&dlg);
+    auto* target = new QDoubleSpinBox;
+    target->setRange(5, 600);
+    target->setSuffix(" s");
+    double musicLen = 0;
+    if (project_.music && !project_.music->beats.empty()) musicLen = project_.music->beats.back() - project_.music->offset;
+    target->setValue(musicLen > 5 ? std::min(musicLen, 120.0) : 30.0);
+    form->addRow("Ziel-Dauer des Films", target);
+    auto* len = new QDoubleSpinBox;
+    len->setRange(0.5, 30);
+    len->setSuffix(" s");
+    len->setValue(project_.clipLength);
+    form->addRow("Länge je Clip", len);
+    auto* keep = new QCheckBox("vorhandene Clips behalten");
+    keep->setChecked(false);
+    form->addRow("", keep);
+    auto* ok = new QPushButton("Clips erzeugen");
+    form->addRow(ok);
+    connect(ok, &QPushButton::clicked, &dlg, &QDialog::accept);
+    if (dlg.exec() != QDialog::Accepted) return;
+    if (!keep->isChecked()) project_.clips.clear();
+    double total = 0;
+    for (const MediaItem& m : project_.media) total += m.duration;
+    if (total <= 0) return;
+    double clipLen = len->value();
+    if (project_.beatSnap && project_.music && project_.music->bpm > 0) clipLen = snapLengthToBeats(clipLen, 60.0 / project_.music->bpm);
+    int n = std::max(1, int(std::lround(target->value() / clipLen)));
+    // Clips gleichmäßig über die Gesamtdauer aller Dateien verteilen (in Dateireihenfolge)
+    for (int i = 0; i < n; ++i) {
+        double pos = (i + 0.5) / n * total;
+        double acc = 0;
+        for (const MediaItem& m : project_.media) {
+            if (pos < acc + m.duration) {
+                Clip* c = addClick(project_, m.id, pos - acc, clipLen, m.duration);
+                if (c && c->keyframes.size() == 1) {
+                    c->keyframes[0].fov = 110;
+                    c->keyframes[0].kind = ViewKind::Auto;
+                }
+                break;
+            }
+            acc += m.duration;
+        }
+    }
+    projectChanged(true);
+    setMode(Mode::Film);
+    seek(0);
+    status_->setText(QString("Auto-Schnitt: %1 Clips, %2 s").arg(project_.clips.size()).arg(project_.filmDuration(), 0, 'f', 1));
+}
+
+void MainWindow::showKeys()
+{
+    QMessageBox::information(this, "Tasten",
+        "Leertaste  Abspielen / Pause\n"
+        "← / →  ein Bild zurück / vor (mit Umschalt: 1 s)\n"
+        "Pos1 / Ende  Anfang / Ende\n"
+        "C  Clip am Abspielkopf setzen\n"
+        "S  Clip am Abspielkopf teilen\n"
+        "Strg+← / Strg+→  Clip nach vorn / hinten\n"
+        "Entf  Clip löschen\n"
+        "Tab  Clip-Ansicht / Film-Ansicht\n"
+        "Strg+Z / Strg+Y  Rückgängig / Wiederholen\n"
+        "Strg+S / Strg+O / Strg+N  Speichern / Öffnen / Neu\n"
+        "Strg+E  Exportieren\n"
+        "Strg+Mausrad  Zeitleiste zoomen · Umschalt+Ziehen  Zeitleiste verschieben\n"
+        "Im Bild: Ziehen = Blickrichtung, Mausrad = Sichtfeld\n"
+        "Esc  Motivverfolgung abbrechen");
+}
+
 void MainWindow::startStitchedThumbnails(const QString& mediaId)
 {
     const MediaItem* m = project_.mediaById(mediaId);
@@ -1278,13 +1430,18 @@ void MainWindow::keyPressEvent(QKeyEvent* e)
     double fps = 30;
     if (const MediaItem* m = project_.mediaById(mediaId_)) fps = m->fps > 0 ? m->fps : 30;
     switch (e->key()) {
-    case Qt::Key_Left: play(false); seek(time_ - (e->modifiers() & Qt::ShiftModifier ? 1.0 : 1.0 / fps)); return;
-    case Qt::Key_Right: play(false); seek(time_ + (e->modifiers() & Qt::ShiftModifier ? 1.0 : 1.0 / fps)); return;
+    case Qt::Key_Left:
+        if (e->modifiers() & Qt::ControlModifier) { moveClip(-1); return; }
+        play(false); seek(time_ - (e->modifiers() & Qt::ShiftModifier ? 1.0 : 1.0 / fps)); return;
+    case Qt::Key_Right:
+        if (e->modifiers() & Qt::ControlModifier) { moveClip(1); return; }
+        play(false); seek(time_ + (e->modifiers() & Qt::ShiftModifier ? 1.0 : 1.0 / fps)); return;
     case Qt::Key_Home: play(false); seek(0); return;
     case Qt::Key_End: play(false); seek(mode_ == Mode::Film ? project_.filmDuration() : (project_.mediaById(mediaId_) ? project_.mediaById(mediaId_)->duration : 0)); return;
     case Qt::Key_Delete:
     case Qt::Key_Backspace: if (!clipId_.isEmpty()) removeClip(clipId_); return;
     case Qt::Key_C: if (mode_ == Mode::Clip && !mediaId_.isEmpty()) clickCut(time_); return;
+    case Qt::Key_S: if (!(e->modifiers() & Qt::ControlModifier)) { splitClip(); return; } break;
     case Qt::Key_Tab: setMode(mode_ == Mode::Clip ? Mode::Film : Mode::Clip); return;
     case Qt::Key_Escape:
         if (trackMode_) {

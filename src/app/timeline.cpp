@@ -237,6 +237,19 @@ void Timeline::paintEvent(QPaintEvent*)
             g.fillRect(QRectF(b.rect.right() - kHandle, b.rect.top(), kHandle, b.rect.height()), sel ? QColor(230, 120, 0) : QColor(40, 110, 220));
             g.setPen(Qt::white);
             g.drawText(b.rect.adjusted(kHandle + 3, 2, -kHandle - 3, -2), Qt::AlignLeft | Qt::AlignTop, QString("%1 s").arg(b.t1 - b.t0, 0, 'f', 1));
+            // Keyframe-Marken (Blickführung) als kleine Dreiecke am unteren Rand
+            if (const Clip* c = project_->clipById(b.id)) {
+                if (c->keyframes.size() > 1 || (c->keyframes.size() == 1 && c->keyframes[0].t > 0.01)) {
+                    for (const Keyframe& k : c->keyframes) {
+                        double x = timeToX(b.t0 + c->srcAtOut(k.t));
+                        QPainterPath tri;
+                        tri.moveTo(x - 5, b.rect.bottom());
+                        tri.lineTo(x + 5, b.rect.bottom());
+                        tri.lineTo(x, b.rect.bottom() - 7);
+                        g.fillPath(tri, QColor(255, 255, 255, 230));
+                    }
+                }
+            }
         }
         // Vorschau der Klicklänge unter der Maus
         if (hovering_ && sr.contains(hover_.toPoint()) && !bandAt(hover_, nullptr)) {

@@ -43,6 +43,7 @@ private:
     QString cacheDir_;
     QComboBox *res_ = nullptr, *aspect_ = nullptr, *format_ = nullptr, *quality_ = nullptr;
     QCheckBox* stab_ = nullptr;
+    QCheckBox* fast_ = nullptr;
     QLineEdit* path_ = nullptr;
     QProgressBar* bar_ = nullptr;
     QLabel *status_ = nullptr, *hint_ = nullptr;

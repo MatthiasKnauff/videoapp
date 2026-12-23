@@ -71,6 +71,10 @@ private:
     void analyzeMusic();
     void startStitchedThumbnails(const QString& mediaId);
     void trackSubject(const QPoint& pos);
+    void splitClip();
+    void moveClip(int delta);
+    void autoCut();
+    void showKeys();
     bool trackMode_ = false;
     void stitchNextThumbnail();
     void showExport();
