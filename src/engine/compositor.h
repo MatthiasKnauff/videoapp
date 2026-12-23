@@ -66,6 +66,8 @@ public:
     bool renderFilm(double filmTime, std::string* error = nullptr);
     /// Einen Clip zur Clipzeit (Ausgabezeit innerhalb des Clips) rendern.
     bool renderClip(size_t clipIndex, double clipTime, std::string* error = nullptr);
+    /// Clip mit vorgegebenem Blick rendern (z. B. Rundumbild für die Motivverfolgung) – gleiche Stabilisierung wie der Clip.
+    bool renderClipView(size_t clipIndex, double clipTime, const ViewState& view, std::string* error = nullptr);
     /// Direkt eine Quelle mit freiem Blick rendern (für Datei-Ansicht/Stichbild).
     bool renderMedia(const QString& mediaId, double srcTime, const ViewState& view, bool stabilizeClip, std::string* error = nullptr);
 
@@ -86,7 +88,7 @@ private:
         int w = 0, h = 0;
     };
     bool ensureTarget(Target& t, int w, int h);
-    bool renderInto(Target& t, const Clip& clip, double clipTime, std::string* error, double yawOffsetDeg = 0);
+    bool renderInto(Target& t, const Clip& clip, double clipTime, std::string* error, double yawOffsetDeg = 0, const ViewState* viewOverride = nullptr);
     bool renderSourceInto(Target& t, const std::shared_ptr<Source>& src, double srcTime, const ViewState& view, const Stabilizer* stab, const ColorAdjust& ca, bool mirror, std::string* error);
     bool blend(const Target& a, const Target& b, double progress, const QString& type);
     /// Stabilisierer (vorbereitet über [t0, t1]) aus dem Cache; nullptr, wenn nicht stabilisierbar/aus.

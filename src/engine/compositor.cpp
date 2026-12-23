@@ -347,7 +347,7 @@ bool Compositor::renderSourceInto(Target& t, const std::shared_ptr<Source>& src,
     return true;
 }
 
-bool Compositor::renderInto(Target& t, const Clip& clip, double clipTime, std::string* error, double yawOffsetDeg)
+bool Compositor::renderInto(Target& t, const Clip& clip, double clipTime, std::string* error, double yawOffsetDeg, const ViewState* viewOverride)
 {
     auto src = source(clip.mediaId);
     if (!src) {
@@ -355,7 +355,7 @@ bool Compositor::renderInto(Target& t, const Clip& clip, double clipTime, std::s
         return false;
     }
     double srcTime = clip.start + clip.srcAtOut(clipTime);
-    ViewState view = clip.viewAtClipTime(clipTime);
+    ViewState view = viewOverride ? *viewOverride : clip.viewAtClipTime(clipTime);
     view.yaw += yawOffsetDeg;
     StabMode mode = clip.stabDefault && project_ ? project_->stabDefault : clip.stab;
     double smooth = project_ ? project_->stabSmooth : 1.0;
@@ -478,6 +478,14 @@ bool Compositor::renderClip(size_t clipIndex, double clipTime, std::string* erro
     if (!project_ || clipIndex >= project_->clips.size()) return false;
     sharp_ = project_->clips[clipIndex].color.sharpness;
     if (!renderInto(a_, project_->clips[clipIndex], clipTime, error)) return false;
+    return blend(a_, a_, 1.0, "keiner");
+}
+
+bool Compositor::renderClipView(size_t clipIndex, double clipTime, const ViewState& view, std::string* error)
+{
+    if (!project_ || clipIndex >= project_->clips.size()) return false;
+    sharp_ = 0;
+    if (!renderInto(a_, project_->clips[clipIndex], clipTime, error, 0, &view)) return false;
     return blend(a_, a_, 1.0, "keiner");
 }
 

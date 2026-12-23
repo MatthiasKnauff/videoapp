@@ -100,6 +100,10 @@ void ClipPanel::build()
     kb->addWidget(addKey_);
     kb->addWidget(delKey_);
     kl->addLayout(kb);
+    auto* trackBtn = new QPushButton("Motiv verfolgen (dann ins Bild klicken)");
+    trackBtn->setToolTip("Der Blick folgt dem angeklickten Motiv über den ganzen Clip (Keyframes werden erzeugt)");
+    kl->addWidget(trackBtn);
+    connect(trackBtn, &QPushButton::clicked, this, &ClipPanel::trackRequested);
     auto* ef = new QFormLayout;
     easing_ = new QComboBox;
     easing_->addItems({ "weich", "linear", "halten" });

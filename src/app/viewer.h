@@ -32,12 +32,17 @@ public:
     QRect imageRect() const;
     /// Kleines gestitchtes Vorschaubild (eigener Compositor, stört die Wiedergabe nicht); leer bei Fehler.
     QImage renderThumbnail(const QString& mediaId, double srcTime, int w, int h);
+    /// Rundumbild eines Clips (Graustufen, w × h, Blick yaw/pitch 0 im stabilisierten Bezugssystem des Clips)
+    std::vector<uint8_t> renderClipGray(int clipIndex, double clipTime, int w, int h);
+    /// Blickrichtung (im Bezugssystem vor Schwenk/Neigung des Blicks, d. h. „Welt“ des Clips) zu einer Widget-Position
+    bool directionAt(const QPoint& pos, const ViewState& view, dvec3& dirOut) const;
 
 signals:
     /// Benutzer hat im Bild gezogen: Änderung von Schwenk/Neigung in Grad
     void dragged(double dYawDeg, double dPitchDeg);
     void wheelFov(double factor);
     void clicked();
+    void clickedAt(const QPoint& pos);
 
 protected:
     void initializeGL() override;

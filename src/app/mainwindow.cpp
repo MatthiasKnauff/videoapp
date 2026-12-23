@@ -29,11 +29,13 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <cmath>
+#include <map>
 #include <QCheckBox>
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrent>
 #include "audioplayer.h"
 #include "core/beats.h"
+#include "core/track.h"
 #include "clippanel.h"
 #include "engine/exporter.h"
 #include "engine/source.h"
@@ -307,6 +309,16 @@ void MainWindow::buildUi()
     });
     connect(clipPanel_, &ClipPanel::changed, this, &MainWindow::projectChanged);
     connect(clipPanel_, &ClipPanel::deleteRequested, this, [this] { removeClip(clipId_); });
+    connect(clipPanel_, &ClipPanel::trackRequested, this, [this] {
+        if (!currentClip()) return;
+        play(false);
+        trackMode_ = true;
+        viewer_->setCursor(Qt::CrossCursor);
+        status_->setText("Motivverfolgung: jetzt im Bild auf das Motiv klicken (Esc bricht ab).");
+    });
+    connect(viewer_, &Viewer::clickedAt, this, [this](const QPoint& pos) {
+        if (trackMode_) trackSubject(pos);
+    });
     connect(clipPanel_, &ClipPanel::keyframeSelected, this, [this](double t) {
         Clip* c = currentClip();
         if (!c) return;
@@ -995,6 +1007,17 @@ void MainWindow::selfTest(const QString& outPrefix)
         clickCut(2.5);
         clickCut(6.0);
         grab().save(outPrefix + "_2_clips.png");
+        // Motivverfolgung am ersten Clip: Motiv etwas über der Bildmitte
+        if (!project_.clips.empty()) {
+            selectClip(project_.clips[0].id, true);
+            seek(project_.clips[0].start + 0.5);
+            QRect r = viewer_->imageRect();
+            trackMode_ = true;
+            trackSubject(QPoint(r.center().x(), r.top() + r.height() * 0.45));
+            qInfo("Selbsttest: Motivverfolgung → %d Keyframes", int(project_.clips[0].keyframes.size()));
+            seek(project_.clips[0].end - 0.2);
+            grab().save(outPrefix + "_2b_verfolgt.png");
+        }
         setMode(Mode::Film);
         seek(1.0);
         grab().save(outPrefix + "_3_film.png");
@@ -1005,6 +1028,110 @@ void MainWindow::selfTest(const QString& outPrefix)
         qApp->exit(viewer_->lastError().isEmpty() ? 0 : 3);
       });
     });
+}
+
+void MainWindow::trackSubject(const QPoint& pos)
+{
+    trackMode_ = false;
+    viewer_->setCursor(Qt::ArrowCursor);
+    Clip* c = currentClip();
+    if (!c) return;
+    int idx = currentClipIndex();
+    if (mode_ == Mode::Film) {
+        // im Film: Clip unter dem Abspielkopf
+        for (size_t i = 0; i < project_.clips.size(); ++i)
+            if (project_.clips[i].id == clipId_) idx = int(i);
+    }
+    if (idx < 0) return;
+    double ct = mode_ == Mode::Film ? std::clamp(time_ - project_.clipFilmStart(size_t(idx)), 0.0, c->outLength()) : std::clamp(c->outAtSrc(time_ - c->start), 0.0, c->outLength());
+    ViewState view = c->viewAtClipTime(ct);
+    dvec3 d;
+    if (!viewer_->directionAt(pos, view, d)) {
+        status_->setText("Bitte ins Bild klicken.");
+        return;
+    }
+    const int W = 512, H = 256;
+    double lon = std::atan2(d.x, d.z) * R2D, lat = -std::asin(std::clamp(d.y, -1.0, 1.0)) * R2D;
+    double x = track::xOfLon(lon, W), y = track::yOfLat(lat, H);
+    status_->setText("Motiv wird verfolgt …");
+    qApp->processEvents();
+    const MediaItem* m = project_.mediaById(c->mediaId);
+    double fps = m && m->fps > 0 ? m->fps : 30;
+    double step = 1.0 / fps;
+    double outLen = c->outLength();
+    // Startbild
+    std::vector<uint8_t> img = viewer_->renderClipGray(idx, ct, W, H);
+    if (img.empty()) {
+        status_->setText("Motivverfolgung: Bild konnte nicht gerendert werden.");
+        return;
+    }
+    track::Patch patch = track::takePatch(img, W, H, x, y, 24);
+    std::map<int, std::pair<double, double>> pathLonLat; // Bildindex → (lon, lat)
+    int k0 = int(std::lround(ct / step));
+    pathLonLat[k0] = { lon, lat };
+    // vorwärts, dann rückwärts
+    for (int dir : { 1, -1 }) {
+        double px = x, py = y;
+        track::Patch pt = patch;
+        int lost = 0;
+        for (int k = k0 + dir; k >= 0 && k * step <= outLen + 1e-6; k += dir) {
+            double t = k * step;
+            img = viewer_->renderClipGray(idx, t, W, H);
+            if (img.empty()) break;
+            double nx, ny, score;
+            if (!track::match(img, W, H, pt, px, py, 20, nx, ny, score)) {
+                if (++lost > 5) break;
+                continue; // Position halten
+            }
+            lost = 0;
+            px = nx;
+            py = ny;
+            track::adapt(pt, img, W, H, px, py, 0.1);
+            pathLonLat[k] = { track::lonDeg(px, W), track::latDeg(py, H) };
+            if ((k % 10) == 0) {
+                status_->setText(QString("Motiv wird verfolgt … %1 s").arg(t, 0, 'f', 1));
+                qApp->processEvents();
+            }
+        }
+    }
+    if (pathLonLat.size() < 2) {
+        status_->setText("Motivverfolgung: Motiv nicht gefunden.");
+        return;
+    }
+    // geglättete Keyframes alle 0,2 s (Länge zyklisch glätten)
+    std::vector<Keyframe> keys;
+    int every = std::max(1, int(std::lround(0.2 / step)));
+    int half = std::max(1, int(std::lround(0.15 / step)));
+    for (auto it = pathLonLat.begin(); it != pathLonLat.end(); ++it) {
+        int k = it->first;
+        if (k != pathLonLat.begin()->first && k != pathLonLat.rbegin()->first && (k % every) != 0) continue;
+        double sx = 0, sy = 0, sz = 0, slat = 0;
+        int n = 0;
+        for (int j = k - half; j <= k + half; ++j) {
+            auto jt = pathLonLat.find(j);
+            if (jt == pathLonLat.end()) continue;
+            sx += std::sin(jt->second.first * D2R);
+            sz += std::cos(jt->second.first * D2R);
+            slat += jt->second.second;
+            ++n;
+        }
+        if (!n) continue;
+        Keyframe kf;
+        kf.t = k * step;
+        kf.yaw = std::atan2(sx, sz) * R2D;
+        kf.pitch = slat / n;
+        kf.roll = view.roll;
+        kf.fov = view.fov;
+        kf.kind = view.kind;
+        kf.easing = "linear";
+        keys.push_back(kf);
+        (void)sy;
+    }
+    if (keys.empty()) return;
+    c->keyframes = keys;
+    clipPanel_->syncFromClip();
+    status_->setText(QString("Motivverfolgung: %1 Keyframes gesetzt.").arg(keys.size()));
+    projectChanged(true);
 }
 
 void MainWindow::startStitchedThumbnails(const QString& mediaId)
@@ -1093,6 +1220,13 @@ void MainWindow::keyPressEvent(QKeyEvent* e)
     case Qt::Key_Backspace: if (!clipId_.isEmpty()) removeClip(clipId_); return;
     case Qt::Key_C: if (mode_ == Mode::Clip && !mediaId_.isEmpty()) clickCut(time_); return;
     case Qt::Key_Tab: setMode(mode_ == Mode::Clip ? Mode::Film : Mode::Clip); return;
+    case Qt::Key_Escape:
+        if (trackMode_) {
+            trackMode_ = false;
+            viewer_->setCursor(Qt::ArrowCursor);
+            status_->setText("Motivverfolgung abgebrochen.");
+        }
+        return;
     default: break;
     }
     QMainWindow::keyPressEvent(e);

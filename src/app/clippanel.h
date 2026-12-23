@@ -29,6 +29,7 @@ signals:
     void changed(bool finished);        // Clip wurde geändert (finished: Bearbeitung abgeschlossen → Undo-Schritt)
     void deleteRequested();
     void keyframeSelected(double t);    // zu Keyframe springen
+    void trackRequested();              // Motivverfolgung starten (nächster Klick ins Bild = Motiv)
 
 private:
     void build();

@@ -5,6 +5,7 @@
 #include <QWheelEvent>
 #include <cmath>
 #include "settingsdialog.h"
+#include "core/geom.h"
 
 namespace va::app {
 
@@ -51,6 +52,87 @@ QImage Viewer::renderThumbnail(const QString& mediaId, double srcTime, int w, in
     }
     doneCurrent();
     return img;
+}
+
+std::vector<uint8_t> Viewer::renderClipGray(int clipIndex, double clipTime, int w, int h)
+{
+    std::vector<uint8_t> gray;
+    if (!ready_ || !project_) return gray;
+    makeCurrent();
+    if (!thumbComp_) {
+        thumbComp_ = std::make_unique<engine::Compositor>();
+        std::string err;
+        if (!thumbComp_->init(&err)) {
+            thumbComp_.reset();
+            doneCurrent();
+            return gray;
+        }
+        thumbComp_->setProject(project_, cacheDir_, true, SettingsDialog::proxyLensSize(), false);
+    }
+    if (thumbComp_->outputWidth() != w || thumbComp_->outputHeight() != h) thumbComp_->setOutput(w, h, color::Output::SDR);
+    ViewState v;
+    v.kind = ViewKind::Equirect;
+    v.fov = 360;
+    std::string err;
+    if (thumbComp_->renderClipView(size_t(clipIndex), clipTime, v, &err)) {
+        std::vector<uint8_t> rgb;
+        if (thumbComp_->readPixels8(rgb)) {
+            gray.resize(size_t(w) * h);
+            for (size_t i = 0; i < gray.size(); ++i) gray[i] = uint8_t((rgb[i * 3] * 77 + rgb[i * 3 + 1] * 150 + rgb[i * 3 + 2] * 29) >> 8);
+        }
+    }
+    doneCurrent();
+    return gray;
+}
+
+bool Viewer::directionAt(const QPoint& pos, const ViewState& view, dvec3& dirOut) const
+{
+    QRect r = imageRect();
+    if (!r.contains(pos)) return false;
+    double nx = (pos.x() - r.left()) / double(r.width()) * 2.0 - 1.0;
+    double ny = (pos.y() - r.top()) / double(r.height()) * 2.0 - 1.0; // nach unten positiv (wie im Shader)
+    double aspect = double(r.width()) / std::max(1, r.height());
+    ViewKind rk = resolveViewKind(view.kind, view.fov);
+    double hf = (rk == ViewKind::Flat || rk == ViewKind::Panini || rk == ViewKind::Cylindrical) ? engine::hfovForLongEdge(view.fov, r.width(), r.height()) : view.fov;
+    hf = std::clamp(hf, 1.0, rk == ViewKind::Flat ? 160.0 : 360.0) * D2R;
+    dvec3 d;
+    switch (rk) {
+    case ViewKind::Equirect: {
+        double lon = nx * PI, lat = -ny * PI / 2;
+        d = dvec3(std::sin(lon) * std::cos(lat), -std::sin(lat), std::cos(lon) * std::cos(lat));
+        break;
+    }
+    case ViewKind::Fisheye:
+    case ViewKind::Stereographic: {
+        double qx = nx, qy = ny / aspect;
+        double rr = std::hypot(qx, qy);
+        double th = rk == ViewKind::Fisheye ? rr * hf * 0.5 : 2.0 * std::atan(rr * std::tan(hf * 0.25));
+        if (th > PI) return false;
+        double dx = rr > 1e-6 ? qx / rr : 0, dy = rr > 1e-6 ? qy / rr : 0;
+        d = dvec3(std::sin(th) * dx, std::sin(th) * dy, std::cos(th));
+        break;
+    }
+    case ViewKind::Panini: {
+        double sc = 2.0 * std::tan(hf * 0.25);
+        double x = nx * sc, y = ny / aspect * sc;
+        double phi = 2.0 * std::atan(x * 0.5);
+        double S = 2.0 / (1.0 + std::cos(phi));
+        double th = std::atan(y / S);
+        d = dvec3(std::cos(th) * std::sin(phi), std::sin(th), std::cos(th) * std::cos(phi));
+        break;
+    }
+    case ViewKind::Cylindrical: {
+        double phi = nx * hf * 0.5, th = std::atan(ny / aspect * hf * 0.5);
+        d = dvec3(std::cos(th) * std::sin(phi), std::sin(th), std::cos(th) * std::cos(phi));
+        break;
+    }
+    default: {
+        double th = std::tan(hf / 2);
+        d = glm::normalize(dvec3(nx * th, ny * th * r.height() / std::max(1, r.width()), 1.0));
+    }
+    }
+    dirOut = v360(view.yaw, view.pitch, view.roll) * d;
+    return true;
 }
 
 void Viewer::setProject(Project* p, const QString& cacheDir)
@@ -207,7 +289,10 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e)
 {
     if (e->button() == Qt::LeftButton) {
         dragging_ = false;
-        if (!moved_) emit clicked();
+        if (!moved_) {
+            emit clicked();
+            emit clickedAt(e->pos());
+        }
     }
 }
 

@@ -70,6 +70,8 @@ private:
     void chooseMusic();
     void analyzeMusic();
     void startStitchedThumbnails(const QString& mediaId);
+    void trackSubject(const QPoint& pos);
+    bool trackMode_ = false;
     void stitchNextThumbnail();
     void showExport();
     Clip* currentClip();
