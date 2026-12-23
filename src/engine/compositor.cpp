@@ -56,7 +56,9 @@ bool ClipPlayer::frameAt(double t, bool& changed)
 {
     changed = false;
     double step = 1.0 / std::max(1.0, fps_);
-    t = std::max(0.0, t);
+    // am Dateiende das letzte Bild zeigen (Spulen genau ans Ende liefert sonst kein Bild)
+    double last = src_ && src_->item.duration > 0 ? std::max(0.0, src_->item.duration - 0.75 * step) : t;
+    t = std::clamp(t, 0.0, last);
     bool need = lastPts_ < 0 || t < lastPts_ - 0.25 * step || t > lastPts_ + 3.0 * step;
     if (!need && t < lastPts_ + step * 0.75) return true; // dasselbe Bild
     if (need) {

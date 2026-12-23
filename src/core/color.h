@@ -36,9 +36,10 @@ double softClip(double x, double knee, double max);
 /// Quellcode (0..1 je Kanal, RGB nach YUV-Wandlung) → szenenlinear Rec.2020 (18 % Grau = 0,18).
 dvec3 decodeInput(const dvec3& rgb, Input in);
 /// Szenenlinear Rec.2020 → Zielkodierung (0..1), exposure = Faktor (1 = Standard).
-dvec3 encodeOutput(const dvec3& lin2020, Output out, double exposure = 1.0);
+/// sdrIn: Quelle ist ein fertiges SDR-Bild → bei SDR-Ausgabe 1:1 (ohne Tonwertkurve).
+dvec3 encodeOutput(const dvec3& lin2020, Output out, double exposure = 1.0, bool sdrIn = false);
 
-/// GLSL-Code mit `vec3 decodeInput(vec3 rgb, int mode)` und `vec3 encodeOutput(vec3 lin, int mode, float exposure)`.
+/// GLSL-Code mit `vec3 decodeInput(vec3 rgb, int mode)` und `vec3 encodeOutput(vec3 lin, int mode, float exposure, bool sdrIn)`.
 std::string glsl();
 int inputCode(Input in);
 int outputCode(Output out);

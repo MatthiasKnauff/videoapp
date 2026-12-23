@@ -103,7 +103,7 @@ dvec3 decodeInput(const dvec3& rgb, Input in)
     }
 }
 
-dvec3 encodeOutput(const dvec3& lin, Output out, double exposure)
+dvec3 encodeOutput(const dvec3& lin, Output out, double exposure, bool sdrIn)
 {
     dvec3 v = lin * exposure;
     switch (out) {
@@ -115,6 +115,10 @@ dvec3 encodeOutput(const dvec3& lin, Output out, double exposure)
     case Output::Linear: return v;
     default: {
         dvec3 r = BT2020_TO_709 * v;
+        if (sdrIn) {
+            auto g = [](double x) { return bt709Oetf(std::clamp(x / 1.125, 0.0, 1.0)); };
+            return dvec3(g(r.x), g(r.y), g(r.z));
+        }
         auto f = [](double x) { return bt709Oetf(filmic(x * 0.8)); };
         return dvec3(f(r.x), f(r.y), f(r.z));
     }
@@ -190,12 +194,14 @@ vec3 decodeInput(vec3 rgb, int mode) {
   if (mode == 5) return rgb;
   return BT709_TO_2020 * (vec3(bt709Eotf(rgb.r), bt709Eotf(rgb.g), bt709Eotf(rgb.b)) * (0.18 / 0.2 / 0.8));
 }
-vec3 encodeOutput(vec3 lin, int mode, float exposure) {
+// sdrIn: Quelle ist schon ein fertiges SDR-Bild (Rec.709) → bei SDR-Ausgabe ohne Tonwertkurve (1:1), nur Belichtung
+vec3 encodeOutput(vec3 lin, int mode, float exposure, bool sdrIn) {
   vec3 v = lin * exposure;
   if (mode == 1) return vec3(hlgOetf(v.r * 0.2674), hlgOetf(v.g * 0.2674), hlgOetf(v.b * 0.2674));
   if (mode == 2) return vec3(pqOetf(softClip(v.r * (26.0 / 0.18), 600.0, 1000.0)), pqOetf(softClip(v.g * (26.0 / 0.18), 600.0, 1000.0)), pqOetf(softClip(v.b * (26.0 / 0.18), 600.0, 1000.0)));
   if (mode == 3) return v;
   vec3 r = BT2020_TO_709 * v;
+  if (sdrIn) { r = clamp(r / 1.125, 0.0, 1.0); return vec3(bt709Oetf(r.r), bt709Oetf(r.g), bt709Oetf(r.b)); }
   return vec3(bt709Oetf(filmic(r.r * 0.8)), bt709Oetf(filmic(r.g * 0.8)), bt709Oetf(filmic(r.b * 0.8)));
 }
 )GLSL";

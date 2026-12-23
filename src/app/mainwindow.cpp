@@ -1134,17 +1134,34 @@ void MainWindow::trackSubject(const QPoint& pos)
     if (idx < 0) return;
     double ct = mode_ == Mode::Film ? std::clamp(time_ - project_.clipFilmStart(size_t(idx)), 0.0, c->outLength()) : std::clamp(c->outAtSrc(time_ - c->start), 0.0, c->outLength());
     ViewState view = c->viewAtClipTime(ct);
-    dvec3 d;
-    if (!viewer_->directionAt(pos, view, d)) {
-        status_->setText("Bitte ins Bild klicken.");
-        return;
-    }
+    const MediaItem* m = project_.mediaById(c->mediaId);
+    bool flat = m && m->kind == MediaKind::Flat;
     const int W = 1024, H = 512; // Rundumbild fürs Verfolgen (0,35° je Pixel – auch kleine Motive)
-    double lon = std::atan2(d.x, d.z) * R2D, lat = -std::asin(std::clamp(d.y, -1.0, 1.0)) * R2D;
+    double lon, lat;
+    if (flat) {
+        // flache Quelle: Ausschnitt = Verschieben/Zoomen im Bild (Schwenk = yaw/180 der Breite, Neigung = −pitch/180)
+        QRect r = viewer_->imageRect();
+        if (!r.contains(pos)) {
+            status_->setText("Bitte ins Bild klicken.");
+            return;
+        }
+        double nx = (pos.x() - r.left()) / double(r.width()) * 2.0 - 1.0, ny = (pos.y() - r.top()) / double(r.height()) * 2.0 - 1.0;
+        double zoom = std::clamp(view.fov / 90.0, 0.1, 1.0);
+        double u = 0.5 + nx * 0.5 * zoom + view.yaw / 180.0, v = 0.5 + ny * 0.5 * zoom - view.pitch / 180.0;
+        lon = (u - 0.5) * 360.0;
+        lat = (0.5 - v) * 180.0;
+    } else {
+        dvec3 d;
+        if (!viewer_->directionAt(pos, view, d)) {
+            status_->setText("Bitte ins Bild klicken.");
+            return;
+        }
+        lon = std::atan2(d.x, d.z) * R2D;
+        lat = -std::asin(std::clamp(d.y, -1.0, 1.0)) * R2D;
+    }
     double x = track::xOfLon(lon, W), y = track::yOfLat(lat, H);
     status_->setText("Motiv wird verfolgt …");
     qApp->processEvents();
-    const MediaItem* m = project_.mediaById(c->mediaId);
     double fps = m && m->fps > 0 ? m->fps : 30;
     double step = 1.0 / fps;
     double outLen = c->outLength();
@@ -1208,6 +1225,7 @@ void MainWindow::trackSubject(const QPoint& pos)
         Keyframe kf;
         kf.t = k * step;
         kf.yaw = std::atan2(sx, sz) * R2D;
+        if (flat) kf.yaw *= 0.5; // flache Quelle: Schwenk = Bildverschiebung (yaw/180 der Breite)
         kf.pitch = slat / n;
         kf.roll = view.roll;
         kf.fov = view.fov;

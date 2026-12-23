@@ -328,7 +328,7 @@ void main() {
     } else {
       lin = (n0 * lin0 + n1 * lin1) / ns;
     }
-    outc = encodeOutput(lin, uOut, uExposure);
+    outc = encodeOutput(lin, uOut, uExposure, uIn == 0);
   }
   // Regler: Helligkeit, Kontrast, Sättigung (auf dem Ausgabebild)
   float l = dot(outc, vec3(0.2627, 0.6780, 0.0593));
@@ -374,13 +374,13 @@ void main() {
   } else {
     float cr = cos(uRollRad), sr = sin(uRollRad);
     vec2 r = vec2(ndc.x * cr - ndc.y * sr, ndc.x * sr + ndc.y * cr);
-    uv = vec2(0.5 + r.x * 0.5 * uZoom + uPan.x, 0.5 - r.y * 0.5 * uZoom + uPan.y);
+    uv = vec2(0.5 + r.x * 0.5 * uZoom + uPan.x, 0.5 + r.y * 0.5 * uZoom + uPan.y); // ndc.y zeigt nach unten, Zeile 0 ist oben
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { fragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
   }
   vec3 c = fetchYuv(uY0, uU0, uV0, uv);
   vec3 outc;
   if (uUseLut == 1) outc = texture(uLut, c).rgb;
-  else outc = encodeOutput(decodeInput(c, uIn) * uGain0, uOut, uExposure);
+  else outc = encodeOutput(decodeInput(c, uIn) * uGain0, uOut, uExposure, uIn == 0);
   float l = dot(outc, vec3(0.2627, 0.6780, 0.0593));
   outc = mix(vec3(l), outc, uSat);
   outc = (outc - 0.5) * uContrast + 0.5 + uBright;
