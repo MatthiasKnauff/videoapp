@@ -30,7 +30,10 @@
 #include <QVBoxLayout>
 #include <cmath>
 #include <QCheckBox>
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrent>
 #include "audioplayer.h"
+#include "core/beats.h"
 #include "clippanel.h"
 #include "engine/exporter.h"
 #include "engine/source.h"
@@ -407,6 +410,13 @@ void MainWindow::buildToolbar()
     viewGroup->addAction(actFilmView_);
     tb->addSeparator();
     tb->addAction("Musik …", this, &MainWindow::chooseMusic);
+    beatSnap_ = new QCheckBox("auf Beat schneiden");
+    beatSnap_->setToolTip("Clipgrenzen auf die Beats der Musik rasten (Cliplänge auf ganze Beats)");
+    tb->addWidget(beatSnap_);
+    connect(beatSnap_, &QCheckBox::toggled, this, [this](bool on) {
+        project_.beatSnap = on;
+        projectChanged(true);
+    });
     auto* spacer = new QWidget;
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     tb->addWidget(spacer);
@@ -429,6 +439,8 @@ void MainWindow::applyProjectToUi()
     {
         QSignalBlocker b1(clipLen_), b2(aspect_), b3(stab_), b4(transition_);
         clipLen_->setValue(project_.clipLength);
+        QSignalBlocker b5(beatSnap_);
+        beatSnap_->setChecked(project_.beatSnap);
         for (auto* b : lenGroup_->buttons()) b->setChecked(std::abs(b->property("len").toDouble() - project_.clipLength) < 1e-9);
         aspect_->setCurrentIndex(std::max(0, aspect_->findData(project_.exportSettings.aspect)));
         stab_->setCurrentIndex(std::max(0, stab_->findData(stabModeName(project_.stabDefault))));
@@ -687,7 +699,12 @@ void MainWindow::clickCut(double t)
     if (!m) return;
     play(false);
     double len = project_.clipLength;
-    if (project_.beatSnap && project_.music && project_.music->bpm > 0) len = snapLengthToBeats(len, 60.0 / project_.music->bpm);
+    if (project_.beatSnap && project_.music && project_.music->bpm > 0) {
+        // Clipgrenzen im Film auf Beats: die Clipdauer abzüglich der Übergangs-Überlappung ist ein Vielfaches des Beats
+        double beat = 60.0 / project_.music->bpm;
+        double ov = project_.transitionDefault.type == "keiner" ? 0 : std::min(project_.transitionDefault.duration, len / 2);
+        len = snapLengthToBeats(len - ov, beat) + ov;
+    }
     Clip* c = addClick(project_, mediaId_, t, len, m->duration);
     if (!c) return;
     // Blick: die freie Ansicht übernehmen (was man sieht, bekommt man)
@@ -853,6 +870,7 @@ void MainWindow::openProject(const QString& path)
         }
     }
     applyProjectToUi();
+    if (project_.music && project_.music->beats.empty()) analyzeMusic();
     mode_ = Mode::Clip;
     actClipView_->setChecked(true);
     timeline_->setMode(Timeline::Mode::Clip);
@@ -904,7 +922,32 @@ void MainWindow::chooseMusic()
     m.title = QFileInfo(f).completeBaseName();
     project_.music = m;
     projectChanged(true);
-    status_->setText("Musik: " + m.title + " (Beat-Erkennung folgt)");
+    analyzeMusic();
+}
+
+void MainWindow::analyzeMusic()
+{
+    if (!project_.music) return;
+    QString path = project_.music->path;
+    status_->setText("Beats werden erkannt: " + project_.music->title + " …");
+    auto* watcher = new QFutureWatcher<beats::Result>(this);
+    connect(watcher, &QFutureWatcher<beats::Result>::finished, this, [this, watcher, path] {
+        beats::Result r = watcher->result();
+        watcher->deleteLater();
+        if (!project_.music || project_.music->path != path) return;
+        project_.music->bpm = r.bpm;
+        project_.music->beats = r.beats;
+        // Musik so legen, dass der erste Beat auf den Filmanfang fällt
+        if (!r.beats.empty()) project_.music->offset = r.beats.front();
+        status_->setText(r.bpm > 0 ? QString("Musik: %1 – %2 BPM, %3 Beats").arg(project_.music->title).arg(r.bpm, 0, 'f', 1).arg(r.beats.size()) : "Musik: kein Beat erkannt");
+        projectChanged(true);
+    });
+    watcher->setFuture(QtConcurrent::run([path] {
+        media::AudioBuffer buf;
+        beats::Result r;
+        if (!media::decodeAudio(path.toStdString(), -1, 22050, 1, buf)) return r;
+        return beats::analyze(buf.samples, 22050);
+    }));
 }
 
 void MainWindow::showExport()

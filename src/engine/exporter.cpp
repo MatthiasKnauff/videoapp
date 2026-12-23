@@ -3,6 +3,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <algorithm>
 #include <cmath>
@@ -224,9 +227,12 @@ bool Exporter::applyDolbyVision(const ExportJob& job, const QString& hdr10File, 
     QString cfg = tmp.path() + "/dovi.json";
     // 1. HEVC-Elementarstrom (Annex B) ausgeben
     if (progress) progress(0.91, "Dolby Vision: Videostrom auslesen");
+    // ffmpeg.exe liegt neben der App (aus dem FFmpeg-Paket), sonst im PATH
+    QString ffmpegExe = QDir(QCoreApplication::applicationDirPath()).filePath("ffmpeg.exe");
+    if (!QFile::exists(ffmpegExe)) ffmpegExe = QDir(QFileInfo(job.doviTool).absolutePath()).filePath("ffmpeg.exe");
+    if (!QFile::exists(ffmpegExe)) ffmpegExe = "ffmpeg";
     QProcess ff;
-    ff.start(job.cacheDir.isEmpty() ? "ffmpeg" : "ffmpeg", { "-y", "-v", "error", "-i", hdr10File, "-c:v", "copy", "-bsf:v", "hevc_mp4toannexb", "-f", "hevc", hevc });
-    // ffmpeg wird nicht mitgeliefert → stattdessen eigenes Demuxen? Vorerst: dovi_tool kann MP4 nicht direkt, wir nutzen libav über ein kleines Remux in-process.
+    ff.start(ffmpegExe, { "-y", "-v", "error", "-i", hdr10File, "-c:v", "copy", "-bsf:v", "hevc_mp4toannexb", "-f", "hevc", hevc });
     ff.waitForFinished(-1);
     if (ff.exitCode() != 0 || !QFile::exists(hevc)) {
         error_ = "Dolby Vision: HEVC-Strom konnte nicht ausgelesen werden (ffmpeg fehlt?)";
@@ -249,7 +255,7 @@ bool Exporter::applyDolbyVision(const ExportJob& job, const QString& hdr10File, 
     }
     if (progress) progress(0.97, "Dolby Vision: Datei zusammensetzen");
     QProcess mux;
-    mux.start("ffmpeg", { "-y", "-v", "error", "-i", inj, "-i", hdr10File, "-map", "0:v:0", "-map", "1:a?", "-c", "copy", "-tag:v", "dvh1", "-strict", "unofficial", "-movflags", "+faststart", job.outPath });
+    mux.start(ffmpegExe, { "-y", "-v", "error", "-i", inj, "-i", hdr10File, "-map", "0:v:0", "-map", "1:a?", "-c", "copy", "-tag:v", "dvh1", "-strict", "unofficial", "-movflags", "+faststart", job.outPath });
     mux.waitForFinished(-1);
     if (mux.exitCode() != 0 || !QFile::exists(job.outPath)) {
         error_ = "Dolby Vision: Muxen fehlgeschlagen";

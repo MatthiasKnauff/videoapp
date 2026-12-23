@@ -43,31 +43,37 @@ jobs:
           $exe = (Get-ChildItem vendor-dovi -Recurse -Filter dovi_tool.exe | Select-Object -First 1).FullName
           "DOVI_TOOL=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      - name: MSVC-Umgebung
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       - name: Konfigurieren
         shell: pwsh
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release "-DFFMPEG_DIR=$env:FFMPEG_DIR"
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DFFMPEG_DIR=$env:FFMPEG_DIR"
 
       - name: Bauen
         shell: pwsh
-        run: cmake --build build --config Release --parallel
+        run: cmake --build build --parallel
 
       - name: Tests (Kern und Medien, ohne Beispiel-Dateien)
         shell: pwsh
         run: |
           $env:PATH = "$env:FFMPEG_DIR\bin;" + $env:PATH
-          & build\tests\Release\test_core.exe
-          & build\tests\Release\test_media.exe
+          & build\tests\test_core.exe
+          & build\tests\test_media.exe
 
       - name: Packen (windeployqt, FFmpeg-DLLs, dovi_tool)
         shell: pwsh
         run: |
           $out = "dist\Video-App"
           New-Item -ItemType Directory -Force $out | Out-Null
-          Copy-Item build\src\app\Release\videoapp.exe "$out\Video-App.exe"
-          Copy-Item build\src\cli\Release\videoapp-cli.exe "$out\videoapp-cli.exe"
+          Copy-Item build\src\app\videoapp.exe "$out\Video-App.exe"
+          Copy-Item build\src\cli\videoapp-cli.exe "$out\videoapp-cli.exe"
           windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw "$out\Video-App.exe"
           windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw "$out\videoapp-cli.exe"
           Copy-Item "$env:FFMPEG_DIR\bin\*.dll" $out
+          Copy-Item "$env:FFMPEG_DIR\bin\ffmpeg.exe" $out
           Copy-Item "$env:DOVI_TOOL" $out
           Copy-Item LIESMICH.md $out
           Compress-Archive -Path $out -DestinationPath Video-App-Windows.zip

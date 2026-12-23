@@ -1,5 +1,6 @@
 // Tests des Kerns: Protobuf, Geometrie, Linsenmodelle, DJI- und Insta360-Parser.
 #include <QtTest>
+#include "core/beats.h"
 #include <QFile>
 #include "core/pb.h"
 #include "core/geom.h"
@@ -293,6 +294,29 @@ private slots:
         // die Bäume lehnen leicht nach links: Welt-oben ≈ Bild-oben, etwas nach links (−x, −y)
         dvec3 upRig = glm::transpose(t.matAt(double(*f.meta.firstFrameTimestampUs) + 0.5e6)) * dvec3(0, -1, 0);
         QVERIFY2(upRig.x < -0.2 && upRig.y < -0.7, qPrintable(QString("%1 %2 %3").arg(upRig.x).arg(upRig.y).arg(upRig.z)));
+    }
+
+    void beatsSynthetic()
+    {
+        // 20 s Klicks bei 128 BPM (0,46875 s) plus Rauschen, 22050 Hz
+        const int rate = 22050;
+        std::vector<float> mono(size_t(rate) * 20, 0.f);
+        double period = 60.0 / 128.0;
+        for (double t = 0.3; t < 20; t += period) {
+            size_t i0 = size_t(t * rate);
+            for (size_t k = 0; k < 400 && i0 + k < mono.size(); ++k) mono[i0 + k] += float(0.8 * std::exp(-double(k) / 80.0) * std::sin(0.3 * k));
+        }
+        for (size_t i = 0; i < mono.size(); ++i) mono[i] += 0.01f * float((i * 7919) % 1000) / 1000.f;
+        auto r = beats::analyze(mono, rate);
+        QVERIFY2(std::abs(r.bpm - 128) < 2.0, qPrintable(QString::number(r.bpm)));
+        QVERIFY(r.beats.size() > 35);
+        // Beats liegen auf den Klicks (±25 ms)
+        int hit = 0;
+        for (double b : r.beats) {
+            double k = std::round((b - 0.3) / period);
+            if (std::abs(b - (0.3 + k * period)) < 0.025) ++hit;
+        }
+        QVERIFY2(hit >= int(r.beats.size()) * 9 / 10, qPrintable(QString("%1 von %2").arg(hit).arg(r.beats.size())));
     }
 };
 

@@ -68,6 +68,7 @@ private:
     void removeClip(const QString& id);
     void removeMedia(const QString& id);
     void chooseMusic();
+    void analyzeMusic();
     void showExport();
     Clip* currentClip();
     int currentClipIndex() const;
@@ -108,6 +109,7 @@ private:
     media::AudioBuffer filmMix_;
     QByteArray filmMixKey_;
     QCheckBox* sound_ = nullptr;
+    QCheckBox* beatSnap_ = nullptr;
 };
 
 } // namespace va::app
