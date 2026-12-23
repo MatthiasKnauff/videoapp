@@ -17,6 +17,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include "render/stitcher.h"
+#include "settingsdialog.h"
 
 namespace va::app {
 
@@ -179,7 +180,7 @@ void ExportDialog::start()
     worker_->job.project = project_;
     worker_->job.outPath = out;
     worker_->job.cacheDir = cacheDir_;
-    worker_->job.hwaccel = true;
+    worker_->job.hwaccel = SettingsDialog::hwaccel();
     worker_->job.proxy = false;
     QString dovi = QDir(QCoreApplication::applicationDirPath()).filePath("dovi_tool.exe");
     if (!QFileInfo::exists(dovi)) dovi = QDir(QCoreApplication::applicationDirPath()).filePath("dovi_tool");

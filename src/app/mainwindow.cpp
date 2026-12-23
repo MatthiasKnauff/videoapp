@@ -867,7 +867,7 @@ void MainWindow::openProject(const QString& path)
     lastSnapshot_ = QJsonDocument(project_.toJson()).toJson(QJsonDocument::Compact);
     // Vorschau-Dateien prüfen, fehlende neu erzeugen
     for (MediaItem& m : project_.media) {
-        QString proxy = engine::proxyPathFor(m, cacheDir_, 1280);
+        QString proxy = engine::proxyPathFor(m, cacheDir_, SettingsDialog::proxyLensSize());
         if (QFileInfo::exists(proxy)) {
             m.proxyPath = proxy;
             importer_->enqueueThumbnails(m);

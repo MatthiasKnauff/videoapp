@@ -3,6 +3,7 @@
 #include <QPainter>
 #include <QWheelEvent>
 #include <cmath>
+#include "settingsdialog.h"
 
 namespace va::app {
 
@@ -27,7 +28,7 @@ void Viewer::setProject(Project* p, const QString& cacheDir)
     cacheDir_ = cacheDir;
     if (comp_ && ready_) {
         makeCurrent();
-        comp_->setProject(p, cacheDir, true, 1280, true);
+        comp_->setProject(p, cacheDir, true, SettingsDialog::proxyLensSize(), SettingsDialog::hwaccel());
         doneCurrent();
     }
     update();
@@ -112,7 +113,7 @@ void Viewer::initializeGL()
         return;
     }
     ready_ = true;
-    if (project_) comp_->setProject(project_, cacheDir_, true, 1280, true);
+    if (project_) comp_->setProject(project_, cacheDir_, true, SettingsDialog::proxyLensSize(), SettingsDialog::hwaccel());
     updateOutputSize();
 }
 

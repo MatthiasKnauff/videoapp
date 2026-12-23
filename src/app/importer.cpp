@@ -2,6 +2,7 @@
 #include <QFileInfo>
 #include "engine/source.h"
 #include "media/decoder.h"
+#include "settingsdialog.h"
 
 namespace va::app {
 
@@ -62,7 +63,7 @@ void Importer::run()
         }
         if (cancel_) break;
         if (haveThumb) {
-            QString proxy = thumbItem.proxyPath.isEmpty() ? engine::proxyPathFor(thumbItem, cacheDir_, 1280) : thumbItem.proxyPath;
+            QString proxy = thumbItem.proxyPath.isEmpty() ? engine::proxyPathFor(thumbItem, cacheDir_, SettingsDialog::proxyLensSize()) : thumbItem.proxyPath;
             emit thumbnailsReady(makeThumbnails(thumbItem, QFileInfo(proxy).exists() ? proxy : QString()));
             continue;
         }
@@ -74,7 +75,7 @@ void Importer::run()
         }
         emit inspected(item);
         QString id = item.id;
-        QString proxy = engine::makeProxy(item, cacheDir_, 1280, [&](double f, const QString& t) { emit progress(id, f, t); }, &err, [&] { return cancel_.load(); });
+        QString proxy = engine::makeProxy(item, cacheDir_, SettingsDialog::proxyLensSize(), [&](double f, const QString& t) { emit progress(id, f, t); }, &err, [&] { return cancel_.load(); });
         if (cancel_) break;
         if (proxy.isEmpty()) {
             emit failed(path, "Vorschau-Datei: " + err);
