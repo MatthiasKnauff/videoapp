@@ -6,6 +6,19 @@
 
 namespace va::engine {
 
+/// Keyframe-Blickwinkel bezieht sich auf die lange Bildkante (Querformat: Breite, Hochformat: Höhe);
+/// der Stitcher erwartet den horizontalen Winkel. Für Rundum-/Planet-Projektionen bleibt der Wert unverändert.
+double hfovForLongEdge(double fovDeg, int w, int h)
+{
+    if (w >= h || fovDeg <= 0 || fovDeg >= 170) return fovDeg;
+    double t = std::tan(fovDeg * 0.5 * D2R) * (double(w) / h);
+    return 2.0 * std::atan(t) * R2D;
+}
+
+} // namespace va::engine
+
+namespace va::engine {
+
 // ------------------------------------------------------------ ClipPlayer
 
 bool ClipPlayer::open(const std::shared_ptr<Source>& src, const QString& proxyPath, bool hwaccel)
@@ -295,7 +308,7 @@ bool Compositor::renderSourceInto(Target& t, const std::shared_ptr<Source>& src,
     render::View v;
     v.width = outW_;
     v.height = outH_;
-    v.hfovDeg = view.fov;
+    v.hfovDeg = hfovForLongEdge(view.fov, outW_, outH_);
     v.mirror = mirror;
     switch (view.kind) {
     case ViewKind::Fisheye: v.projection = render::Projection::Fisheye; break;
@@ -358,7 +371,7 @@ bool Compositor::renderInto(Target& t, const Clip& clip, double clipTime, std::s
     render::View v;
     v.width = outW_;
     v.height = outH_;
-    v.hfovDeg = view.fov;
+    v.hfovDeg = hfovForLongEdge(view.fov, outW_, outH_);
     v.mirror = clip.mirror;
     switch (view.kind) {
     case ViewKind::Fisheye: v.projection = render::Projection::Fisheye; break;

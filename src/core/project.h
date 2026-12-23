@@ -109,8 +109,8 @@ struct MusicTrack {
 };
 
 struct ExportSettings {
-    int width = 3840, height = 2160;
-    QString aspect = "16:9";        // "16:9", "9:16", "1:1", "4:3", "2.35:1"
+    int longEdge = 3840;            // Auflösung der langen Bildkante (4K = 3840)
+    QString aspect = "9:16";        // Standard Hochformat; "16:9", "1:1", "4:5", "4:3", "2.35:1"
     QString format = "hlg";         // "sdr", "hlg", "pq", "dovi81", "h264"
     int quality = 20;
     int bitrateMbps = 0;

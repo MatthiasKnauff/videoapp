@@ -14,6 +14,9 @@
 
 namespace va::engine {
 
+double hfovForLongEdge(double fovDeg, int w, int h);
+
+
 /// Bilder eines Mediums nach Quellzeit, fortlaufend decodiert (Spulen nur bei Sprüngen).
 class ClipPlayer {
 public:

@@ -90,6 +90,12 @@ static int cmdStill(const QStringList& args, QCommandLineParser& p)
     int w = p.value("breite").toInt();
     if (w <= 0) w = rundum ? 4096 : 1920;
     int h = rundum ? w / 2 : w * 9 / 16;
+    if (!rundum && !p.value("seite").isEmpty()) {
+        ExportSettings es;
+        es.longEdge = w;
+        es.aspect = p.value("seite");
+        std::tie(w, h) = engine::outputSize(es);
+    }
     comp.setProject(&proj, engine::defaultCacheDir(), false, 1280, true);
     comp.setOutput(w, h, p.isSet("hlg") ? color::Output::HLG : color::Output::SDR);
     ViewState v;
@@ -164,9 +170,8 @@ static int cmdSchnell(const QStringList& args, QCommandLineParser& p)
     proj.clipLength = p.value("laenge").toDouble() > 0 ? p.value("laenge").toDouble() : 3.0;
     proj.stabDefault = stabModeFromName(p.value("stab"));
     proj.exportSettings.format = p.value("format").isEmpty() ? "sdr" : p.value("format");
-    int w = p.value("breite").toInt() > 0 ? p.value("breite").toInt() : 1920;
-    proj.exportSettings.width = w;
-    proj.exportSettings.height = w * 9 / 16;
+    proj.exportSettings.longEdge = p.value("breite").toInt() > 0 ? p.value("breite").toInt() : 1920;
+    proj.exportSettings.aspect = p.value("seite").isEmpty() ? "16:9" : p.value("seite");
     proj.transitionDefault.type = p.value("uebergang").isEmpty() ? "ueberblenden" : p.value("uebergang");
     for (const QString& s : p.value("klicks").split(',', Qt::SkipEmptyParts)) {
         Clip* c = addClick(proj, m.id, s.toDouble(), proj.clipLength, m.duration);
@@ -202,7 +207,8 @@ int main(int argc, char** argv)
     p.addOption({ "fov", "Sichtfeld (Grad)", "g", "90" });
     p.addOption({ "stab", "Stabilisierung: aus | horizont-folgt | richtung-fest | nur-horizont", "modus", "horizont-folgt" });
     p.addOption({ "hlg", "HLG-Ausgabe (Standbild)" });
-    p.addOption({ "breite", "Ausgabebreite", "px" });
+    p.addOption({ "breite", "Auflösung der langen Kante", "px" });
+    p.addOption({ "seite", "Seitenverhältnis 16:9 | 9:16 | 1:1 | 4:5 | 2.35:1", "v", "" });
     p.addOption({ "format", "sdr | hlg | pq | h264 | dovi81", "f" });
     p.addOption({ "klicks", "Klickzeiten (s), kommagetrennt", "liste" });
     p.addOption({ "laenge", "Cliplänge (s)", "s" });

@@ -16,23 +16,28 @@ extern "C" {
 
 namespace va::engine {
 
+double aspectRatio(const QString& aspect)
+{
+    if (aspect == "9:16") return 9.0 / 16.0;
+    if (aspect == "1:1") return 1.0;
+    if (aspect == "4:5") return 4.0 / 5.0;
+    if (aspect == "4:3") return 4.0 / 3.0;
+    if (aspect == "3:4") return 3.0 / 4.0;
+    if (aspect == "2.35:1") return 2.35;
+    return 16.0 / 9.0;
+}
+
 std::pair<int, int> outputSize(const ExportSettings& s)
 {
-    double ar = 16.0 / 9.0;
-    if (s.aspect == "9:16") ar = 9.0 / 16.0;
-    else if (s.aspect == "1:1") ar = 1.0;
-    else if (s.aspect == "4:3") ar = 4.0 / 3.0;
-    else if (s.aspect == "2.35:1") ar = 2.35;
-    int w = s.width, h = s.height;
-    if (s.aspect != "16:9" || w <= 0 || h <= 0) {
-        int base = std::max(s.width, s.height);
-        if (ar >= 1) {
-            w = base;
-            h = int(std::lround(base / ar));
-        } else {
-            h = base;
-            w = int(std::lround(base * ar));
-        }
+    double ar = aspectRatio(s.aspect);
+    int base = std::max(16, s.longEdge);
+    int w, h;
+    if (ar >= 1) {
+        w = base;
+        h = int(std::lround(base / ar));
+    } else {
+        h = base;
+        w = int(std::lround(base * ar));
     }
     w = std::max(16, w / 2 * 2);
     h = std::max(16, h / 2 * 2);

@@ -369,7 +369,7 @@ QJsonObject Project::toJson() const
     o["stabDefault"] = stabModeName(stabDefault);
     o["stabSmooth"] = stabSmooth;
     o["transitionDefault"] = QJsonObject { { "type", transitionDefault.type }, { "duration", transitionDefault.duration } };
-    o["export"] = QJsonObject { { "width", exportSettings.width }, { "height", exportSettings.height }, { "aspect", exportSettings.aspect }, { "format", exportSettings.format }, { "quality", exportSettings.quality }, { "bitrateMbps", exportSettings.bitrateMbps }, { "fps", exportSettings.fps }, { "stabilize", exportSettings.stabilize } };
+    o["export"] = QJsonObject { { "longEdge", exportSettings.longEdge }, { "aspect", exportSettings.aspect }, { "format", exportSettings.format }, { "quality", exportSettings.quality }, { "bitrateMbps", exportSettings.bitrateMbps }, { "fps", exportSettings.fps }, { "stabilize", exportSettings.stabilize } };
     o["viewMode"] = viewMode;
     return o;
 }
@@ -389,9 +389,8 @@ Project Project::fromJson(const QJsonObject& o)
     p.transitionDefault.type = t["type"].toString("ueberblenden");
     p.transitionDefault.duration = t["duration"].toDouble(0.5);
     QJsonObject e = o["export"].toObject();
-    p.exportSettings.width = e["width"].toInt(3840);
-    p.exportSettings.height = e["height"].toInt(2160);
-    p.exportSettings.aspect = e["aspect"].toString("16:9");
+    p.exportSettings.longEdge = e["longEdge"].toInt(std::max(e["width"].toInt(3840), e["height"].toInt(0)));
+    p.exportSettings.aspect = e["aspect"].toString("9:16");
     p.exportSettings.format = e["format"].toString("hlg");
     p.exportSettings.quality = e["quality"].toInt(20);
     p.exportSettings.bitrateMbps = e["bitrateMbps"].toInt(0);

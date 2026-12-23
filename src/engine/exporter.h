@@ -23,6 +23,9 @@ using Cancelled = std::function<bool()>;
 media::AudioBuffer mixFilmAudio(const Project& p, int sampleRate, double* durationOut = nullptr, const Cancelled& cancelled = nullptr);
 
 /// Ausgabegröße aus Seitenverhältnis und Zielbreite.
+/// Seitenverhältnis als Zahl (Breite/Höhe) aus "9:16", "16:9", "1:1", "4:5", "4:3", "3:4", "2.35:1".
+double aspectRatio(const QString& aspect);
+/// Ausgabegröße aus langer Kante und Seitenverhältnis (gerade Zahlen).
 std::pair<int, int> outputSize(const ExportSettings& s);
 
 class Exporter {
