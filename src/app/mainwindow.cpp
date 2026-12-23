@@ -766,14 +766,23 @@ void MainWindow::play(bool on)
         playStartTime_ = time_;
         if (sound_->isChecked() && audio_->available()) {
             if (mode_ == Mode::Film) {
-                // gemischter Film-Ton (bei unverändertem Projekt aus dem Zwischenspeicher)
+                // gemischter Film-Ton (bei unverändertem Projekt aus dem Zwischenspeicher), sonst im Hintergrund mischen
                 QByteArray key = lastSnapshot_;
                 if (key != filmMixKey_ || filmMix_.samples.empty()) {
+                    playing_ = false;
+                    playBtn_->setText("▶ Abspielen");
                     status_->setText("Ton wird gemischt …");
-                    qApp->processEvents();
-                    filmMix_ = engine::mixFilmAudio(project_, 48000);
-                    filmMixKey_ = key;
-                    status_->setText("Bereit.");
+                    Project copy = project_;
+                    auto* watcher = new QFutureWatcher<media::AudioBuffer>(this);
+                    connect(watcher, &QFutureWatcher<media::AudioBuffer>::finished, this, [this, watcher, key] {
+                        filmMix_ = watcher->result();
+                        filmMixKey_ = key;
+                        watcher->deleteLater();
+                        status_->setText("Bereit.");
+                        if (mode_ == Mode::Film && !playing_) play(true);
+                    });
+                    watcher->setFuture(QtConcurrent::run([copy] { return engine::mixFilmAudio(copy, 48000); }));
+                    return;
                 }
                 audio_->setProvider([this](double start, double len, std::vector<float>& out) {
                     size_t f0 = size_t(std::max(0.0, start) * 48000), n = size_t(len * 48000);
