@@ -70,8 +70,8 @@ jobs:
           New-Item -ItemType Directory -Force $out | Out-Null
           Copy-Item build\src\app\videoapp.exe "$out\Video-App.exe"
           Copy-Item build\src\cli\videoapp-cli.exe "$out\videoapp-cli.exe"
-          windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw "$out\Video-App.exe"
-          windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw "$out\videoapp-cli.exe"
+          windeployqt --release --no-translations --no-system-d3d-compiler "$out\Video-App.exe"
+          windeployqt --release --no-translations --no-system-d3d-compiler "$out\videoapp-cli.exe"
           Copy-Item "$env:FFMPEG_DIR\bin\*.dll" $out
           Copy-Item "$env:FFMPEG_DIR\bin\ffmpeg.exe" $out
           Copy-Item "$env:DOVI_TOOL" $out
