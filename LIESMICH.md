@@ -29,7 +29,8 @@ in den Windows-Sicherheitseinstellungen ausschalten (ein Ausnahme-Eintrag je Pro
 - **Film-Ansicht**: alle Clips nacheinander mit Übergängen (Überblenden, Schwarz, Weiß, Wischen, Zoom, Kreis,
   Schwenk); Übergang je Clip wählbar. **Clip-Ansicht**: eine Datei mit ihren Clips.
 - **Tempo** je Clip (0,25× … 8×, rückwärts) oder als **Tempo-Rampe** (Stützstellen, dazwischen gleitend – Bild und Ton
-  folgen), Spiegeln, Farbe (Belichtung, Helligkeit, Kontrast, Sättigung, Schärfe).
+  folgen), Speed-Ramp-Vorlagen (schnell hin, auf den Beat abbremsen), Spiegeln, Farbe (Belichtung, Helligkeit,
+  Kontrast, Sättigung, Schärfe), **Entrauschen** für Nachtaufnahmen (räumlich und über Nachbarbilder).
 - **Musik**: freie Musik in Openverse und Jamendo suchen (Vorhören, Lizenz wird gespeichert) oder eigene Datei;
   Beat-Erkennung – mit „auf Beat schneiden“ rasten die Clipgrenzen auf die Beats. Ton in der Vorschau.
 - **Export**: Hochformat 9:16 (Standard), 4:5, 1:1, 16:9, 2,35:1 · 4K/2,7K/Full HD/HD ·
