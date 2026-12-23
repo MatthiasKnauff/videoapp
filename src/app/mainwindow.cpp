@@ -29,6 +29,8 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <cmath>
+#include <QCheckBox>
+#include "audioplayer.h"
 #include "clippanel.h"
 #include "engine/exporter.h"
 #include "engine/source.h"
@@ -54,6 +56,7 @@ MainWindow::MainWindow(QWidget* parent)
     cacheDir_ = engine::defaultCacheDir();
     importer_ = new Importer(this);
     importer_->setCacheDir(cacheDir_);
+    audio_ = new AudioPlayer(this);
     buildUi();
     buildToolbar();
     applyProjectToUi();
@@ -129,6 +132,9 @@ void MainWindow::buildUi()
     timeLabel_ = new QLabel("00:00,0 / 00:00,0");
     timeLabel_->setStyleSheet("font-family: monospace;");
     tr->addWidget(timeLabel_);
+    sound_ = new QCheckBox("Ton");
+    sound_->setChecked(QSettings().value("default/sound", true).toBool());
+    tr->addWidget(sound_);
     tr->addStretch(1);
     auto* hint = new QLabel("Ziehen im Bild = Blickrichtung · Mausrad = Sichtfeld · Klick auf die Zeitleiste = Clip setzen");
     hint->setStyleSheet("color:#777;");
@@ -201,6 +207,14 @@ void MainWindow::buildUi()
         if (auto* it = mediaList_->currentItem()) removeMedia(it->data(Qt::UserRole).toString());
     });
     connect(playBtn_, &QToolButton::clicked, this, [this] { play(!playing_); });
+    connect(sound_, &QCheckBox::toggled, this, [this](bool on) {
+        QSettings().setValue("default/sound", on);
+        if (playing_ && !on) audio_->stop();
+        if (playing_ && on) {
+            play(false);
+            play(true);
+        }
+    });
     connect(zoom_, &QSlider::valueChanged, this, [this](int v) { timeline_->setZoom(v / 10.0); });
     connect(timeline_, &Timeline::zoomChanged, this, [this](double z) {
         QSignalBlocker b(zoom_);
@@ -610,15 +624,54 @@ void MainWindow::play(bool on)
         if (mode_ == Mode::Film && time_ >= project_.filmDuration() - 0.05) time_ = 0;
         playStartMs_ = QDateTime::currentMSecsSinceEpoch();
         playStartTime_ = time_;
+        if (sound_->isChecked() && audio_->available()) {
+            if (mode_ == Mode::Film) {
+                // gemischter Film-Ton (bei unverändertem Projekt aus dem Zwischenspeicher)
+                QByteArray key = lastSnapshot_;
+                if (key != filmMixKey_ || filmMix_.samples.empty()) {
+                    status_->setText("Ton wird gemischt …");
+                    qApp->processEvents();
+                    filmMix_ = engine::mixFilmAudio(project_, 48000);
+                    filmMixKey_ = key;
+                    status_->setText("Bereit.");
+                }
+                audio_->setProvider([this](double start, double len, std::vector<float>& out) {
+                    size_t f0 = size_t(std::max(0.0, start) * 48000), n = size_t(len * 48000);
+                    size_t total = filmMix_.frames();
+                    if (f0 >= total) return false;
+                    n = std::min(n, total - f0);
+                    out.assign(filmMix_.samples.begin() + long(f0 * 2), filmMix_.samples.begin() + long((f0 + n) * 2));
+                    return true;
+                });
+            } else {
+                const MediaItem* m = project_.mediaById(mediaId_);
+                if (m && m->audioIndex >= 0) {
+                    QString path = m->path;
+                    int idx = m->audioIndex;
+                    double dur = m->duration;
+                    audio_->setProvider([path, idx, dur](double start, double len, std::vector<float>& out) {
+                        if (start >= dur) return false;
+                        media::AudioBuffer buf;
+                        if (!media::decodeAudio(path.toStdString(), idx, 48000, 2, buf, start, len)) return false;
+                        out = std::move(buf.samples);
+                        return !out.empty();
+                    });
+                } else {
+                    audio_->setProvider(nullptr);
+                }
+            }
+            audio_->start(time_);
+        }
         timer_.start(33);
     } else {
         timer_.stop();
+        audio_->stop();
     }
 }
 
 void MainWindow::tick()
 {
-    double t = playStartTime_ + (QDateTime::currentMSecsSinceEpoch() - playStartMs_) / 1000.0;
+    double t = audio_->playing() ? audio_->position() : playStartTime_ + (QDateTime::currentMSecsSinceEpoch() - playStartMs_) / 1000.0;
     double end = mode_ == Mode::Film ? project_.filmDuration() : (project_.mediaById(mediaId_) ? project_.mediaById(mediaId_)->duration : 0);
     if (t >= end) {
         seek(end);

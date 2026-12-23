@@ -7,6 +7,7 @@
 #include <deque>
 #include "core/project.h"
 #include "importer.h"
+#include "media/decoder.h"
 
 class QListWidget;
 class QListWidgetItem;
@@ -17,6 +18,7 @@ class QSlider;
 class QToolButton;
 class QAction;
 class QButtonGroup;
+class QCheckBox;
 
 namespace va::app {
 
@@ -102,6 +104,10 @@ private:
     QAction *actClipView_ = nullptr, *actFilmView_ = nullptr, *actUndo_ = nullptr, *actRedo_ = nullptr, *actSave_ = nullptr;
     QSlider* zoom_ = nullptr;
     Importer* importer_ = nullptr;
+    class AudioPlayer* audio_ = nullptr;
+    media::AudioBuffer filmMix_;
+    QByteArray filmMixKey_;
+    QCheckBox* sound_ = nullptr;
 };
 
 } // namespace va::app
