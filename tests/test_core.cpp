@@ -337,6 +337,49 @@ private slots:
         QVERIFY2(std::abs(c.srcAtOut(o) - 2.0) < 0.003, qPrintable(QString::number(c.srcAtOut(o))));
         QVERIFY(std::abs(c.speedAtSrc(2.0) - 2.5) < 1e-9);
     }
+
+    void projectRoundtrip()
+    {
+        va::Project p;
+        va::MediaItem m;
+        m.id = "m1";
+        m.path = "/tmp/x.insv";
+        m.name = "x.insv";
+        m.kind = va::MediaKind::DualFisheye;
+        m.duration = 12.5;
+        m.adjust.stickConeDeg = 25;
+        m.adjust.seamFlow = false;
+        p.media.push_back(m);
+        va::Clip* c = va::addClick(p, "m1", 3.0, 2.0, 12.5);
+        QVERIFY(c);
+        c->keyframes[0].kind = va::ViewKind::Panini;
+        c->keyframes[0].fov = 140;
+        c->speedRamp = { { 0.0, 1.0 }, { 2.0, 3.0 } };
+        c->color.sharpness = 0.4;
+        c->transition.type = "schwenk";
+        va::MusicTrack mt;
+        mt.path = "/tmp/m.mp3";
+        mt.bpm = 120;
+        mt.beats = { 0.5, 1.0, 1.5 };
+        mt.offset = 0.5;
+        p.music = mt;
+        p.exportSettings.aspect = "4:5";
+        p.exportSettings.longEdge = 2160;
+        va::Project q = va::Project::fromJson(p.toJson());
+        QCOMPARE(q.media.size(), size_t(1));
+        QCOMPARE(q.media[0].adjust.stickConeDeg, 25.0);
+        QVERIFY(!q.media[0].adjust.seamFlow);
+        QCOMPARE(q.clips.size(), size_t(1));
+        QCOMPARE(q.clips[0].keyframes[0].kind, va::ViewKind::Panini);
+        QCOMPARE(q.clips[0].speedRamp.size(), size_t(2));
+        QCOMPARE(q.clips[0].color.sharpness, 0.4);
+        QCOMPARE(q.clips[0].transition.type, QString("schwenk"));
+        QVERIFY(q.music);
+        QCOMPARE(q.music->beats.size(), size_t(3));
+        QCOMPARE(q.exportSettings.aspect, QString("4:5"));
+        QCOMPARE(q.exportSettings.longEdge, 2160);
+        QVERIFY(std::abs(q.clips[0].outLength() - c->outLength()) < 1e-9);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestCore)

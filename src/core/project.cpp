@@ -317,7 +317,7 @@ Clip Clip::fromJson(const QJsonObject& o)
     c.end = o["end"].toDouble();
     c.keyframes.clear();
     for (const auto& kv : o["keyframes"].toArray()) {
-        QJsonObject k = kv.toObject();
+        const QJsonObject k = kv.toObject();
         Keyframe f;
         f.t = k["t"].toDouble();
         f.yaw = k["yaw"].toDouble();
@@ -332,7 +332,7 @@ Clip Clip::fromJson(const QJsonObject& o)
     c.speed = o["speed"].toDouble(1.0);
     for (const QJsonValue& v : o["speedRamp"].toArray()) c.speedRamp.emplace_back(v.toObject()["t"].toDouble(), v.toObject()["speed"].toDouble(1.0));
     c.mirror = o["mirror"].toBool(false);
-    QJsonObject col = o["color"].toObject();
+    const QJsonObject col = o["color"].toObject();
     c.color.brightness = col["brightness"].toDouble(0);
     c.color.contrast = col["contrast"].toDouble(1);
     c.color.saturation = col["saturation"].toDouble(1);
@@ -340,7 +340,7 @@ Clip Clip::fromJson(const QJsonObject& o)
     c.color.exposure = col["exposure"].toDouble(0);
     c.stab = stabModeFromName(o["stab"].toString());
     c.stabDefault = o["stabDefault"].toBool(true);
-    QJsonObject t = o["transition"].toObject();
+    const QJsonObject t = o["transition"].toObject();
     c.transition.type = t["type"].toString("ueberblenden");
     c.transition.duration = t["duration"].toDouble(0.5);
     c.gain = o["gain"].toDouble(1.0);
@@ -458,10 +458,10 @@ Project Project::fromJson(const QJsonObject& o)
     p.beatSnap = o["beatSnap"].toBool(true);
     p.stabDefault = stabModeFromName(o["stabDefault"].toString());
     p.stabSmooth = o["stabSmooth"].toDouble(1.0);
-    QJsonObject t = o["transitionDefault"].toObject();
+    const QJsonObject t = o["transitionDefault"].toObject();
     p.transitionDefault.type = t["type"].toString("ueberblenden");
     p.transitionDefault.duration = t["duration"].toDouble(0.5);
-    QJsonObject e = o["export"].toObject();
+    const QJsonObject e = o["export"].toObject();
     p.exportSettings.longEdge = e["longEdge"].toInt(std::max(e["width"].toInt(3840), e["height"].toInt(0)));
     p.exportSettings.aspect = e["aspect"].toString("9:16");
     p.exportSettings.format = e["format"].toString("hlg");
